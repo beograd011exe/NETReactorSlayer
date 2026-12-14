@@ -97,7 +97,7 @@ namespace NETReactorSlayer.Core
                          try { deobfuscatorStage.Run(context); }
                          catch (Exception ex)
                          {
-                             context.Logger.Error($"{deobfuscatorStage.GetType().Name}: {ex.Message}");
+                             context.Logger.Error($"{deobfuscatorStage.GetType().Name} failed ({ex.GetType().Name}): {ex.Message}");
                          }
                      }, maxStackSize)))
             {

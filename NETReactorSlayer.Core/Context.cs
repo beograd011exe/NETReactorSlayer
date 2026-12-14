@@ -53,7 +53,7 @@ namespace NETReactorSlayer.Core
                 ModuleBytes = DeobUtils.ReadModule(Module);
                 PeImage = new MyPeImage(ModuleBytes);
             }
-            catch (Exception ex)
+            catch (Exception loadException)
             {
                 try
                 {
@@ -75,9 +75,10 @@ namespace NETReactorSlayer.Core
 
                     Logger.Info("Native stub unpacked.");
                 }
-                catch
+                catch (Exception unpackException)
                 {
-                    Logger.Error($"Failed to load assembly. {ex.Message}.");
+                    Logger.Error($"Failed to load assembly ({loadException.GetType().Name}): {loadException.Message}. " +
+                                 $"Native unpack fallback failed ({unpackException.GetType().Name}): {unpackException.Message}");
                     return false;
                 }
             }
@@ -121,7 +122,7 @@ namespace NETReactorSlayer.Core
             }
             catch (Exception ex)
             {
-                Logger.Error($"An unexpected error occurred during writing output file. {ex.Message}.");
+                Logger.Error($"Failed to write output '{Options.DestPath}' ({ex.GetType().Name}): {ex.Message}");
             }
         }
 

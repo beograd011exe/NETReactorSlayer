@@ -62,6 +62,11 @@ namespace NETReactorSlayer.Core.Helper
 
         public static byte[] AesDecrypt(byte[] data, byte[] key, byte[] iv)
         {
+            if (data == null || key == null || iv == null)
+                throw new InvalidDataException("AES decryption requires data, a key, and an initialization vector.");
+            if (key.Length is not (16 or 24 or 32) || iv.Length != 16 || data.Length == 0 || data.Length % 16 != 0)
+                throw new InvalidDataException("AES input has an invalid key, IV, or block length.");
+
             using var aes = Aes.Create();
             aes.Padding = PaddingMode.PKCS7;
             aes.Mode = CipherMode.CBC;
@@ -76,15 +81,31 @@ namespace NETReactorSlayer.Core.Helper
 
         public static byte[] Inflate(byte[] data, int start, int len, Inflater inflater)
         {
+            if (data == null || inflater == null || start < 0 || len < 0 || start > data.Length - len)
+                throw new InvalidDataException("The compressed data range is invalid.");
+
             var buffer = new byte[0x1000];
-            var memStream = new MemoryStream();
+            using var memStream = new MemoryStream();
             inflater.SetInput(data, start, len);
             while (true)
             {
                 var count = inflater.Inflate(buffer, 0, buffer.Length);
-                if (count == 0)
+                if (count > 0)
+                {
+                    memStream.Write(buffer, 0, count);
+                    continue;
+                }
+
+                if (inflater.IsFinished)
                     break;
-                memStream.Write(buffer, 0, count);
+
+                if (inflater.IsNeedingInput)
+                    throw new InvalidDataException("The Deflate stream ended before decompression was complete.");
+
+                if (inflater.IsNeedingDictionary)
+                    throw new InvalidDataException("The Deflate stream requires an unsupported preset dictionary.");
+
+                throw new InvalidDataException("The Deflate decoder made no progress.");
             }
 
             return memStream.ToArray();

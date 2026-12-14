@@ -14,6 +14,7 @@
 */
 
 using System;
+using System.IO;
 using System.Linq;
 using de4dot.blocks;
 using dnlib.DotNet;
@@ -35,18 +36,23 @@ namespace NETReactorSlayer.Core.Stages
 
                 var bytes = _encryptedResource.Decrypt();
 
-                var count = InlineAllBooleans(bytes);
+                var count = InlineAllBooleans(bytes, out var failures);
 
                 if (count > 0)
                 {
                     Context.Logger.Info(count + " Booleans decrypted.");
-                    Cleaner.AddResourceToBeRemoved(_encryptedResource.EmbeddedResource);
-                    Cleaner.AddMethodToBeRemoved(_encryptedResource.DecrypterMethod);
+                    if (failures == 0)
+                    {
+                        Cleaner.AddResourceToBeRemoved(_encryptedResource.EmbeddedResource);
+                        Cleaner.AddMethodToBeRemoved(_encryptedResource.DecrypterMethod);
+                    }
+                    else
+                        Context.Logger.Warn("Boolean decryption was partial; the decrypter and resource were retained.");
                 }
             }
             catch (Exception ex)
             {
-                Context.Logger.Error($"An unexpected error occurred during decrypting booleans. {ex.Message}.");
+                Context.Logger.Error($"Boolean decryption failed ({ex.GetType().Name}): {ex.Message}");
             }
 
             _encryptedResource?.Dispose();
@@ -68,23 +74,26 @@ namespace NETReactorSlayer.Core.Stages
             return false;
         }
 
-        private long InlineAllBooleans(byte[] bytes)
+        private long InlineAllBooleans(byte[] bytes, out int failureCount)
         {
             long count = 0;
+            failureCount = 0;
             foreach (var method in Context.Module.GetTypes().Where(x => x.HasMethods)
                          .SelectMany(type => type.Methods.Where(x => x.HasBody && x.Body.HasInstructions)))
             {
                 for (var i = 0; i < method.Body.Instructions.Count; i++)
+                {
+                    if (i == 0 || i + 1 >= method.Body.Instructions.Count ||
+                        !method.Body.Instructions[i].OpCode.Equals(OpCodes.Call) ||
+                        !method.Body.Instructions[i - 1].IsLdcI4() ||
+                        !method.Body.Instructions[i + 1].IsConditionalBranch() ||
+                        method.Body.Instructions[i].Operand is not IMethod iMethod ||
+                        iMethod != _encryptedResource.DecrypterMethod)
+                        continue;
+
+                    var offset = method.Body.Instructions[i - 1].GetLdcI4Value();
                     try
                     {
-                        if (!method.Body.Instructions[i].OpCode.Equals(OpCodes.Call) ||
-                            !method.Body.Instructions[i - 1].IsLdcI4() ||
-                            !method.Body.Instructions[i + 1].IsConditionalBranch())
-                            continue;
-                        if (method.Body.Instructions[i].Operand is not IMethod iMethod ||
-                            iMethod != _encryptedResource.DecrypterMethod)
-                            continue;
-                        var offset = method.Body.Instructions[i - 1].GetLdcI4Value();
                         var value = Decrypt(offset, bytes);
                         if (value)
                             method.Body.Instructions[i] = Instruction.CreateLdcI4(1);
@@ -93,16 +102,31 @@ namespace NETReactorSlayer.Core.Stages
                         method.Body.Instructions[i - 1].OpCode = OpCodes.Nop;
                         count++;
                     }
-                    catch { }
+                    catch (Exception)
+                    {
+                        failureCount++;
+                    }
+                }
 
                 SimpleDeobfuscator.DeobfuscateBlocks(method);
             }
 
+            if (failureCount > 0)
+                Context.Logger.Warn($"{failureCount} boolean call(s) could not be decrypted because their data was invalid.");
             return count;
         }
 
-        private bool Decrypt(int offset, byte[] bytes) =>
-            Context.ModuleBytes[BitConverter.ToUInt32(bytes, offset)] == 0x80;
+        private bool Decrypt(int offset, byte[] bytes)
+        {
+            if (bytes == null || offset < 0 || offset > bytes.Length - sizeof(uint))
+                throw new InvalidDataException("The boolean reference is outside the decrypted resource.");
+
+            var moduleOffset = BitConverter.ToUInt32(bytes, offset);
+            if (moduleOffset >= Context.ModuleBytes.Length)
+                throw new InvalidDataException("The boolean reference is outside the input assembly.");
+
+            return Context.ModuleBytes[moduleOffset] == 0x80;
+        }
 
         private IContext Context { get; set; }
         private EncryptedResource _encryptedResource;

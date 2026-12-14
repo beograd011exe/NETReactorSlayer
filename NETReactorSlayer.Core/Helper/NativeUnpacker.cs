@@ -15,6 +15,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using dnlib.DotNet;
 using dnlib.PE;
@@ -37,6 +38,8 @@ namespace NETReactorSlayer.Core.Helper
             var keyData = GetKeyData();
             if (keyData == null)
                 return null;
+            if (encryptedData.Length < sizeof(int))
+                throw new InvalidDataException("The native stub resource is truncated.");
             Decrypt(keyData, encryptedData, 0, encryptedData.Length);
 
             byte[] inflatedData;
@@ -45,23 +48,31 @@ namespace NETReactorSlayer.Core.Helper
             else
             {
                 var inflatedSize = BitConverter.ToInt32(encryptedData, 0);
-                inflatedData = new byte[inflatedSize];
+                if (inflatedSize < sizeof(short) || encryptedData.Length <= sizeof(int))
+                    throw new InvalidDataException("The native stub declares an invalid decompressed size.");
                 var inflater = new Inflater(false);
-                inflater.SetInput(encryptedData, 4, encryptedData.Length - 4);
-                var count = inflater.Inflate(inflatedData);
-                if (count != inflatedSize)
+                var decompressedData = DeobUtils.Inflate(encryptedData, sizeof(int),
+                    encryptedData.Length - sizeof(int), inflater);
+                if (decompressedData.Length != inflatedSize)
                     return null;
+                inflatedData = decompressedData;
             }
 
+            if (inflatedData == null || inflatedData.Length < sizeof(short))
+                throw new InvalidDataException("The native stub decompressed to an incomplete image.");
             if (BitConverter.ToInt16(inflatedData, 0) == 0x5A4D)
                 return inflatedData;
-            return BitConverter.ToInt16(inflatedData, LoaderHeaderSizeV45) == 0x5A4D
+            return inflatedData.Length >= LoaderHeaderSizeV45 + sizeof(short) &&
+                   BitConverter.ToInt16(inflatedData, LoaderHeaderSizeV45) == 0x5A4D
                 ? UnpackLoader(inflatedData)
                 : null;
         }
 
         private static byte[] UnpackLoader(byte[] loaderData)
         {
+            if (loaderData == null || loaderData.Length < LoaderHeaderSizeV45 + sizeof(short))
+                return null;
+
             var loaderBytes = new byte[loaderData.Length - LoaderHeaderSizeV45];
             Array.Copy(loaderData, LoaderHeaderSizeV45, loaderBytes, 0, loaderBytes.Length);
             try

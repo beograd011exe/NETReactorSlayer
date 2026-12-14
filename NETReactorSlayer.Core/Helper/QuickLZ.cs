@@ -14,6 +14,7 @@
 */
 
 using System;
+using System.IO;
 
 namespace NETReactorSlayer.Core.Helper
 {
@@ -23,13 +24,20 @@ namespace NETReactorSlayer.Core.Helper
 
         public static byte[] Decompress(byte[] inData, int sig)
         {
-            BitConverter.ToInt32(inData, 4);
+            const int headerLength = 32;
+            if (inData == null || inData.Length < headerLength)
+                throw new InvalidDataException("The QuickLZ header is incomplete.");
+
             var compressedLength = BitConverter.ToInt32(inData, 8);
             var decompressedLength = BitConverter.ToInt32(inData, 12);
             var isDataCompressed = BitConverter.ToInt32(inData, 16) == 1;
-            const int headerLength = 32;
+            if (compressedLength < headerLength || compressedLength > inData.Length || decompressedLength < 0)
+                throw new InvalidDataException("The QuickLZ header contains invalid data lengths.");
             if (BitConverter.ToInt32(inData, 0) != sig || BitConverter.ToInt32(inData, compressedLength - 4) != sig)
                 throw new ApplicationException("No QCLZ sig");
+
+            if (!isDataCompressed && decompressedLength > compressedLength - headerLength)
+                throw new InvalidDataException("The QuickLZ payload is shorter than its declared output length.");
 
             var outData = new byte[decompressedLength];
 

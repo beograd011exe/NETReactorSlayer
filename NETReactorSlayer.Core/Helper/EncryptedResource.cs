@@ -58,7 +58,17 @@ namespace NETReactorSlayer.Core.Helper
             Decrypter = null;
         }
 
-        public byte[] Decrypt() => Decrypter.Decrypt(EmbeddedResource);
+        public byte[] Decrypt()
+        {
+            if (Decrypter == null || EmbeddedResource == null)
+                throw new InvalidOperationException("The encrypted resource or its decrypter was not initialized.");
+
+            var decryptedData = Decrypter.Decrypt(EmbeddedResource);
+            if (decryptedData == null || decryptedData.Length == 0)
+                throw new InvalidOperationException("The resource decrypter returned no data.");
+
+            return decryptedData;
+        }
 
         private EmbeddedResource GetEncryptedResource(IContext context)
         {

@@ -14,15 +14,26 @@
 */
 
 using System;
+using System.IO;
 
 namespace NETReactorSlayer.Core.Helper
 {
     public class QuickLzBase
     {
-        protected static uint Read32(byte[] data, int index) => BitConverter.ToUInt32(data, index);
+        protected static uint Read32(byte[] data, int index)
+        {
+            if (data == null || index < 0 || index > data.Length - sizeof(uint))
+                throw new InvalidDataException("The QuickLZ stream ended unexpectedly.");
+
+            return BitConverter.ToUInt32(data, index);
+        }
 
         protected static void Copy(byte[] src, int srcIndex, byte[] dst, int dstIndex, int size)
         {
+            if (src == null || dst == null || size < 0 || srcIndex < 0 || dstIndex < 0 ||
+                size > src.Length || srcIndex > src.Length - size || size > dst.Length || dstIndex > dst.Length - size)
+                throw new InvalidDataException("The QuickLZ stream contains an invalid copy range.");
+
             for (var i = 0; i < size; i++)
                 dst[dstIndex++] = src[srcIndex++];
         }
