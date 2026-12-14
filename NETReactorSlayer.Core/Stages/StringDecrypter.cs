@@ -44,6 +44,8 @@ namespace NETReactorSlayer.Core.Stages
                     {
                         _decryptedResource = _encryptedResource.Decrypt();
                         count = InlineStringsStatically();
+                        if (count == 0)
+                            DumpStringTable();
                     }
                     else
                         throw new Exception();
@@ -85,6 +87,38 @@ namespace NETReactorSlayer.Core.Stages
             }
 
             _encryptedResource?.Dispose();
+        }
+
+        // Newer NE hides string offsets behind fields that its code-virtualization VM initializes
+        // ("Decrypt(0x41F58D5D ^ holder.m_x)"), so no call site has a constant argument. The table itself is
+        // still static: [int32 length][UTF-16 bytes] records. Walk it and save every string for the analyst.
+        private void DumpStringTable()
+        {
+            if (_key != null || _decryptedResource == null)
+                return;
+            var strings = new List<string>();
+            for (var offset = 0; offset + 4 <= _decryptedResource.Length;)
+            {
+                var length = BitConverter.ToInt32(_decryptedResource, offset);
+                if (length < 0 || length % 2 != 0 || offset + 4 + length > _decryptedResource.Length)
+                    break;
+                strings.Add($"0x{offset:X8}\t{Encoding.Unicode.GetString(_decryptedResource, offset + 4, length)}");
+                offset += 4 + length;
+            }
+
+            if (strings.Count == 0)
+                return;
+            var path = System.IO.Path.Combine(Context.Options.SourceDir, Context.Options.SourceFileName + "_strings.txt");
+            try
+            {
+                System.IO.File.WriteAllLines(path, strings);
+                Context.Logger.Warn($"String call sites use runtime keys; {strings.Count} strings from the table saved to: " +
+                                    System.IO.Path.GetFileName(path));
+            }
+            catch (Exception ex)
+            {
+                Context.Logger.Warn($"Couldn't save string table ({ex.Message}).");
+            }
         }
 
         private bool Find()

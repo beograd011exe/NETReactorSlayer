@@ -99,7 +99,10 @@ namespace NETReactorSlayer.Core.Stages
                     instrs[2].OpCode.Code == Code.Throw)
                     nativeLeft.Add(method.MDToken.Raw);
                 // NE's placeholder shape: NoInlining, no locals, "ldnull/ldc.i4/ldstr; ret".
+                // Static parameterless "ldc/ldnull; ret" helpers are NE opaque predicates, never encrypted
+                // (seen unchanged in the original file), so they are not reported.
                 else if (method.IsNoInlining && !method.Body.HasVariables && instrs.Count == 2 &&
+                         (!method.IsStatic || method.MethodSig.Params.Count > 0) &&
                          instrs[1].OpCode.Code == Code.Ret &&
                          (instrs[0].OpCode.Code == Code.Ldnull || instrs[0].IsLdcI4() ||
                           instrs[0].OpCode.Code == Code.Ldstr))
