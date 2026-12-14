@@ -40,6 +40,26 @@ namespace NETReactorSlayer.Core.Stages
                 SimpleDeobfuscator.DeobfuscateBlocks(method);
             }
 
+            // Fixed12 passes (made conservative in ConstantPropagation): opaque constant calls,
+            // single-assignment int locals and state variables, then fold the branches they decide.
+            long folded = 0;
+            foreach (var method in Context.Module.GetTypes().SelectMany(type =>
+                         (from x in type.Methods where x.HasBody && x.Body.HasInstructions select x).ToArray()))
+                try
+                {
+                    var changed = ConstantPropagation.InlineConstantCalls(method) +
+                                  ConstantPropagation.InlineSingleAssignedInts(method) +
+                                  ConstantPropagation.InlineStateLocals(method);
+                    if (changed == 0)
+                        continue;
+                    folded += changed;
+                    SimpleDeobfuscator.DeobfuscateBlocks(method);
+                }
+                catch { }
+
+            if (folded > 0)
+                Context.Logger.Info(folded + " Constant locals/calls propagated.");
+
             if (count > 0)
                 Context.Logger.Info(count + " Equations resolved.");
             else

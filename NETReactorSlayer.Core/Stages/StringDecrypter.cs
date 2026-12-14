@@ -73,6 +73,17 @@ namespace NETReactorSlayer.Core.Stages
                 Context.Logger.Error($"An unexpected error occurred during decrypting strings. {ex.Message}.");
             }
 
+            try
+            {
+                var folded = new StringConcatFolder(Context.Module).Run();
+                if (folded > 0)
+                    Context.Logger.Info(folded + " Constant string expressions folded.");
+            }
+            catch (Exception ex)
+            {
+                Context.Logger.Error($"Constant string folding failed ({ex.GetType().Name}): {ex.Message}");
+            }
+
             _encryptedResource?.Dispose();
         }
 

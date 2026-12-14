@@ -114,16 +114,14 @@ namespace NETReactorSlayer.Core.Helper
 
         public static byte[] BrotliDecompress(byte[] data)
         {
-#if (NETSTANDARD || NET)
-            var memoryStream = new MemoryStream();
+#if NETCOREAPP
+            using var memoryStream = new MemoryStream();
             using (var brotliStream = new BrotliStream(new MemoryStream(data), CompressionMode.Decompress))
-            {
                 brotliStream.CopyTo(memoryStream);
-            }
-            
             return memoryStream.ToArray();
 #else
-            throw new ApplicationException("Brotli decompression not available on .NET Framework version. Use .NET6+ version");
+            // .NET Framework has no BrotliStream; Fixed12 vendored BrotliSharpLib's source, the NuGet package is used here.
+            return BrotliSharpLib.Brotli.DecompressBuffer(data, 0, data.Length);
 #endif
         }
     }

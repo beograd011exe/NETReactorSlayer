@@ -195,6 +195,7 @@ namespace NETReactorSlayer.Core
             new CosturaDumper(),
             new TokenDeobfuscator(),
             new BooleanDecrypter(),
+            new MethodInliner(), // Fixed12: second pass, booleans expose more outlined methods
             new StrongNamePatcher(),
             new TypeRestorer(),
             new Cleaner(),

@@ -340,19 +340,19 @@ namespace NETReactorSlayer.Core.Stages
 
         private bool RemoveMethodIfDnrTrial(MethodDef method)
         {
+            // Fixed12: newer NE builds word the nag differently, so match the stable part of the message.
             if (!method.Body.HasInstructions || !method.Body.Instructions.Any(x =>
-                    x.OpCode.Equals(OpCodes.Ldstr) && x.Operand != null && (x.Operand.ToString() ==
-                                                                            "This assembly is protected by an unregistered version of Eziriz's \".NET Reactor\"!" ||
-                                                                            x.Operand.ToString() ==
-                                                                            "This assembly is protected by an unregistered version of Eziriz's \".NET Reactor\"! This assembly won't further work.")))
+                    x.OpCode.Equals(OpCodes.Ldstr) && x.Operand is string text &&
+                    text.Contains("protected by an unregistered version of Eziriz")))
                 return false;
 
             if (method.DeclaringType is { BaseType.FullName: "System.Windows.Forms.Form" })
                 return false;
 
+            // Only void() calls are removed (MethodCallRemover), so the stack stays balanced.
             MethodCallRemover.RemoveCalls(Context, method);
-            if (method.DeclaringType is { IsGlobalModuleType: false })
-                Context.Module.Types.Remove(method.DeclaringType);
+            if (method.DeclaringType is { IsGlobalModuleType: false } && !method.DeclaringType.IsPublic)
+                AddTypeToBeRemoved(method.DeclaringType); // goes through the still-referenced guard
             else if (DotNetUtils.IsMethod(method, "System.Void", "()"))
                 method.Body = new CilBody { Instructions = { OpCodes.Ret.ToInstruction() } };
             return true;

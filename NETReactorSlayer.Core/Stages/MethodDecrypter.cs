@@ -33,6 +33,7 @@ namespace NETReactorSlayer.Core.Stages
             Context = context;
             try
             {
+                CleanModuleInitializerCallees();
                 if (!Find() && !Find2())
                 {
                     Context.Logger.Warn("Couldn't find any encrypted method.");
@@ -60,6 +61,28 @@ namespace NETReactorSlayer.Core.Stages
             }
 
             _encryptedResource?.Dispose();
+        }
+
+        // Fixed12: newer NE runs control flow obfuscation on its own runtime too. Clean the methods called
+        // from <Module>'s constructors first, so the decrypter patterns below can match.
+        private void CleanModuleInitializerCallees()
+        {
+            foreach (var ctor in Context.Module.GlobalType?.FindConstructors() ?? Enumerable.Empty<MethodDef>())
+            {
+                if (ctor is not { HasBody: true } || !ctor.Body.HasInstructions)
+                    continue;
+                foreach (var called in ctor.Body.Instructions
+                             .Where(x => x.OpCode == OpCodes.Call).Select(x => x.Operand).OfType<MethodDef>()
+                             .Where(x => x.HasBody && x.Body.HasInstructions).Distinct().ToList())
+                    try
+                    {
+                        SimpleDeobfuscator.Deobfuscate(called);
+                        ConstantPropagation.InlineConstantCalls(called);
+                        SimpleDeobfuscator.DeobfuscateBlocks(called);
+                        ConstantPropagation.FoldKnownStateJumps(called);
+                    }
+                    catch { }
+            }
         }
 
         // Bodies that still look encrypted after restoring. Warn-only: false positives are possible.
@@ -131,7 +154,7 @@ namespace NETReactorSlayer.Core.Stages
             foreach (var cctor in staticConstructors)
             {
                 if (cctor is not { HasBody: true } || !cctor.Body.HasInstructions)
-                    return false;
+                    continue;
                 foreach (var instr in cctor.Body.Instructions.Where(instr => instr.OpCode.Equals(OpCodes.Call)))
                     if (instr.Operand is MethodDef { DeclaringType: not null, HasBody: true } methodDef &&
                         methodDef.Body.HasInstructions)
@@ -244,11 +267,16 @@ namespace NETReactorSlayer.Core.Stages
             var methodsDataReader = ByteArrayDataReaderFactory.CreateReader(bytes);
 
             int tmp;
-            if (FindBinaryReaderMethod(out var popCallsCount) && popCallsCount > 3)
+            if (FindBinaryReaderMethod(out var popCallsCount) && popCallsCount >= 3) // Fixed12: was "> 3"
                 for (var i = 0; i < popCallsCount; i++)
                     methodsDataReader.ReadInt32();
             else
             {
+                // Fixed12: newer NE reads a variable number of header ints through a wrapper method
+                // before the patch table. Count those reads after the XOR-key load.
+                var headerInts = CountHeaderInt32Reads();
+                for (var i = 0; i < headerInts; i++)
+                    methodsDataReader.ReadInt32();
                 tmp = methodsDataReader.ReadInt32();
                 if ((tmp & -16777216L) == 100663296L)
                     methodsDataReader.ReadInt32();
@@ -424,10 +452,91 @@ namespace NETReactorSlayer.Core.Stages
                     "(System.IntPtr,System.IntPtr,System.IntPtr,System.UInt32,System.IntPtr,System.UInt32&)"))
                 return CompileMethodType.V2;
             
-            return paramStruct != null && DotNetUtils.IsMethod(method, "System.UInt32",
-                $"(System.IntPtr,System.IntPtr,{paramStruct}&,System.UInt32,System.IntPtr,System.UInt32&)")
+            if (paramStruct != null && DotNetUtils.IsMethod(method, "System.UInt32",
+                    $"(System.IntPtr,System.IntPtr,{paramStruct}&,System.UInt32,System.IntPtr,System.UInt32&)"))
+                return CompileMethodType.V3;
+
+            // Fixed12: same shape with any by-ref struct as the 3rd parameter, when the struct is not known yet.
+            return paramStruct == null && method is MethodDef { MethodSig: { } sig } &&
+                   sig.RetType.FullName == "System.UInt32" && sig.Params.Count == 6 &&
+                   sig.Params[0].FullName == "System.IntPtr" && sig.Params[1].FullName == "System.IntPtr" &&
+                   sig.Params[2].IsByRef && sig.Params[3].FullName == "System.UInt32" &&
+                   sig.Params[4].FullName == "System.IntPtr" && sig.Params[5].FullName == "System.UInt32&"
                 ? CompileMethodType.V3
                 : CompileMethodType.Unknown;
+        }
+
+        // Fixed12 port. Returns how many header ints the decrypter skips (0 = not this layout).
+        private int CountHeaderInt32Reads()
+        {
+            var instrs = _encryptedResource.DecrypterMethod.Body.Instructions;
+            var keyPos = GetXorKeyPos(_encryptedResource.DecrypterMethod);
+            var readInt32 = keyPos > 0 ? FindBinaryReaderReadInt32Method() : null;
+            if (readInt32 == null)
+                return 0;
+
+            var reads = 0;
+            var found = false;
+            for (var i = keyPos; i < instrs.Count; i++)
+            {
+                if (instrs[i].OpCode == OpCodes.Callvirt && instrs[i].Operand?.ToString().Contains("ResolveMethod") == true)
+                {
+                    found = true;
+                    break;
+                }
+
+                // "ldloc; ldc.i4.4; bne.un": two of the counted ints belong to a special case.
+                if (i + 2 < instrs.Count && instrs[i].IsLdloc() && instrs[i + 1].OpCode == OpCodes.Ldc_I4_4 &&
+                    (instrs[i + 2].OpCode == OpCodes.Bne_Un || instrs[i + 2].OpCode == OpCodes.Bne_Un_S))
+                {
+                    reads -= 2;
+                    found = true;
+                    break;
+                }
+
+                if ((instrs[i].OpCode == OpCodes.Callvirt || instrs[i].OpCode == OpCodes.Call) &&
+                    instrs[i].Operand == readInt32)
+                    reads++;
+            }
+
+            return found && reads >= 3 ? reads : 0;
+        }
+
+        private static int GetXorKeyPos(MethodDef method)
+        {
+            for (var i = 0; i < method.Body.Instructions.Count - 1; i++)
+                if (method.Body.Instructions[i].OpCode.Code == Code.Ldind_I8 &&
+                    (method.Body.Instructions[i + 1].IsLdcI4() || method.Body.Instructions[i + 1].OpCode.Code == Code.Ldc_I8))
+                    return i;
+            return -1;
+        }
+
+        // An "int ReadInt32()" wrapper (ldarg; ldfld; call(virt) ...Int32...; ret) whose result the decrypter pops.
+        private MethodDef FindBinaryReaderReadInt32Method()
+        {
+            var decrypter = _encryptedResource.DecrypterMethod;
+            var instrs = decrypter.Body.Instructions;
+            foreach (var method in instrs.Where(x => x.OpCode == OpCodes.Callvirt).Select(x => x.Operand)
+                         .OfType<MethodDef>().Distinct())
+                try
+                {
+                    SimpleDeobfuscator.DeobfuscateBlocks(method);
+                    var body = method.Body.Instructions;
+                    if (method.MethodSig.RetType.FullName != "System.Int32" || body.Count != 4 ||
+                        !body[0].IsLdarg() || body[1].OpCode != OpCodes.Ldfld ||
+                        (body[2].OpCode != OpCodes.Callvirt && body[2].OpCode != OpCodes.Call) ||
+                        body[3].OpCode != OpCodes.Ret || body[2].Operand?.ToString().Contains("System.Int32") != true)
+                        continue;
+
+                    for (var i = 0; i + 2 < instrs.Count; i++)
+                        if (instrs[i].IsLdloc() && instrs[i + 1].OpCode == OpCodes.Callvirt &&
+                            instrs[i + 1].Operand is MethodDef called && instrs[i + 2].OpCode == OpCodes.Pop &&
+                            MethodEqualityComparer.CompareDeclaringTypes.Equals(called, method))
+                            return method;
+                }
+                catch { }
+
+            return null;
         }
 
         private static DumpedMethodsRestorer CreateDumpedMethodsRestorer(DumpedMethods dumpedMethods)

@@ -98,13 +98,22 @@ namespace NETReactorSlayer.Core.Helper
             if (DecrypterV4.CouldBeResourceDecrypter(DecrypterMethod, localTypes, AdditionalTypes))
                 return new DecrypterV4(DecrypterMethod);
 
-            return DecrypterV2.CouldBeResourceDecrypter(localTypes, AdditionalTypes)
-                ? new DecrypterV2(DecrypterMethod)
-                : null;
+            // Fixed12 tries V5 before everything; here the specific V1/V3/V4 checks go first and V5 only
+            // pre-empts the loose, type-based V2 check. Revisit on a trial sample if V1/V3/V4 mis-claim it.
+            var v5 = new DecrypterV5(DecrypterMethod);
+            if (v5.Initialize())
+                return v5;
+
+            if (!DecrypterV2.CouldBeResourceDecrypter(localTypes, AdditionalTypes))
+                return null;
+            try { return new DecrypterV2(DecrypterMethod); }
+            catch { return null; }
         }
 
         public static bool IsKnownDecrypter(MethodDef method, IList<string> additionalTypes, bool checkResource)
         {
+            if (method == null)
+                return false;
             SimpleDeobfuscator.Deobfuscate(method);
             if (checkResource)
             {
@@ -119,15 +128,19 @@ namespace NETReactorSlayer.Core.Helper
             if (!method.IsStatic || !method.HasBody)
                 return false;
 
-            var localTypes = new LocalTypes(method);
-            if (DecrypterV1.CouldBeResourceDecrypter(method, localTypes, additionalTypes))
-                return true;
+            try
+            {
+                var localTypes = new LocalTypes(method);
+                if (DecrypterV1.CouldBeResourceDecrypter(method, localTypes, additionalTypes))
+                    return true;
 
-            if (DecrypterV3.CouldBeResourceDecrypter(localTypes, additionalTypes))
-                return true;
+                if (DecrypterV3.CouldBeResourceDecrypter(localTypes, additionalTypes))
+                    return true;
 
-            return DecrypterV4.CouldBeResourceDecrypter(method, localTypes, additionalTypes) ||
-                   DecrypterV2.CouldBeResourceDecrypter(localTypes, additionalTypes);
+                return DecrypterV4.CouldBeResourceDecrypter(method, localTypes, additionalTypes) ||
+                       DecrypterV2.CouldBeResourceDecrypter(localTypes, additionalTypes);
+            }
+            catch { return false; } // Fixed12: odd decrypter shapes threw here and aborted the whole scan
         }
 
         private static byte[] GetDecryptionKey(MethodDef method) => ArrayFinder.GetInitializedByteArray(method, 32);
