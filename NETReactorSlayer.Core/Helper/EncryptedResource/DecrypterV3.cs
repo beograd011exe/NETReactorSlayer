@@ -221,12 +221,22 @@ internal partial class EncryptedResource
             var i = 0;
             while (i + 8 < instrs.Count)
             {
+                var newEndIndex = -1;
                 if (instrs[i].OpCode.Code.Equals(Code.Conv_R_Un) &&
                     instrs[i + 1].OpCode.Code.Equals(Code.Conv_R8) &&
                     instrs[i + 2].OpCode.Code.Equals(Code.Conv_U4) &&
                     instrs[i + 3].OpCode.Code.Equals(Code.Add))
+                    newEndIndex = i + 3;
+                // PR #90: newer NE emits add; stloc.s; ldloc.s; ldloc.s; ldc.i4.1 instead
+                else if (instrs[i].OpCode.Code.Equals(Code.Add) &&
+                         instrs[i + 1].OpCode.Code.Equals(Code.Stloc_S) &&
+                         instrs[i + 2].OpCode.Code.Equals(Code.Ldloc_S) &&
+                         instrs[i + 3].OpCode.Code.Equals(Code.Ldloc_S) &&
+                         instrs[i + 4].OpCode.Code.Equals(Code.Ldc_I4_1))
+                    newEndIndex = i;
+
+                if (newEndIndex >= 0)
                 {
-                    var newEndIndex = i + 3;
                     var newStartIndex = -1;
                     for (var x = newEndIndex; x > 0; x--)
                         if (instrs[x].OpCode.FlowControl != FlowControl.Next)
