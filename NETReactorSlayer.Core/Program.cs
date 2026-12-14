@@ -48,10 +48,17 @@ namespace NETReactorSlayer.Core
             }
             catch { }
 
-            if (context.Load())
+            foreach (var unknown in options.UnknownArguments)
+                context.Logger.Warn($"Unknown argument ignored: {unknown}");
+
+            // Exit codes: 0 = ok, 1 = load/save failed, 2 = no input (usage).
+            if (!context.Load())
+                Environment.ExitCode = string.IsNullOrEmpty(options.SourcePath) ? 2 : 1;
+            else
             {
                 DeobfuscateBegin(context);
-                DeobfuscateEnd(context);
+                if (!DeobfuscateEnd(context))
+                    Environment.ExitCode = 1;
             }
 
             if (context.Options.NoPause)
@@ -106,7 +113,7 @@ namespace NETReactorSlayer.Core
             }
         }
 
-        private static void DeobfuscateEnd(IContext context)
+        private static bool DeobfuscateEnd(IContext context)
         {
             if (context.Options.Stages.Any(x => x.GetType().Name.Equals(nameof(MethodInliner))))
                 if (MethodInliner.InlinedMethods > 0)
@@ -118,7 +125,7 @@ namespace NETReactorSlayer.Core
                 context.Logger.Warn(
                     "WARNING: CODE VIRTUALIZATION HAS BEEN DETECTED, INCOMPLETE DEOBFUSCATION OF THE ASSEMBLY MAY RESULT.");
 
-            context.Save();
+            return context.Save();
         }
     }
 }

@@ -22,7 +22,7 @@ namespace NETReactorSlayer.Core.Abstractions
     public interface IContext
     {
         bool Load();
-        void Save();
+        bool Save();
         IOptions Options { get; }
         ILogger Logger { get; }
         IInfo Info { get; }

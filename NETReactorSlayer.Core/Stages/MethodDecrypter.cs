@@ -48,8 +48,11 @@ namespace NETReactorSlayer.Core.Stages
 
                 Cleaner.AddResourceToBeRemoved(_encryptedResource.EmbeddedResource);
                 Cleaner.AddCallToBeRemoved(_encryptedResource.DecrypterMethod);
-                Context.Logger.Info(
-                    $"{Context.Module.GetTypes().SelectMany(x => x.Methods).Count()} Methods decrypted.");
+                // Used to print the module's total method count here, which proved nothing.
+                Context.Logger.Info(_restoredBodies > 0
+                    ? $"{_restoredBodies} Method bodies restored."
+                    : "Method bodies patched (count not available for this NE layout).");
+                ReportSuspiciousBodies();
             }
             catch (Exception ex)
             {
@@ -58,6 +61,40 @@ namespace NETReactorSlayer.Core.Stages
 
             _encryptedResource?.Dispose();
         }
+
+        // Bodies that still look encrypted after restoring. Warn-only: false positives are possible.
+        private void ReportSuspiciousBodies()
+        {
+            var nativeLeft = new List<uint>();
+            var stubs = new List<uint>();
+            foreach (var method in Context.Module.GetTypes().SelectMany(x => x.Methods)
+                         .Where(x => x.HasBody && x.Body.HasInstructions))
+            {
+                var instrs = method.Body.Instructions;
+                // Written by RestoreMethodsBody for native-code methods it could not translate.
+                if (instrs.Count == 3 && instrs[0].IsLdcI4() && instrs[0].GetLdcI4Value() == unchecked((int)0xDEADC0DE) &&
+                    instrs[2].OpCode.Code == Code.Throw)
+                    nativeLeft.Add(method.MDToken.Raw);
+                // NE's placeholder shape: NoInlining, no locals, "ldnull/ldc.i4/ldstr; ret".
+                else if (method.IsNoInlining && !method.Body.HasVariables && instrs.Count == 2 &&
+                         instrs[1].OpCode.Code == Code.Ret &&
+                         (instrs[0].OpCode.Code == Code.Ldnull || instrs[0].IsLdcI4() ||
+                          instrs[0].OpCode.Code == Code.Ldstr))
+                    stubs.Add(method.MDToken.Raw);
+            }
+
+            static string Tokens(IEnumerable<uint> tokens) =>
+                string.Join(", ", tokens.Take(20).Select(x => $"0x{x:X8}"));
+
+            if (nativeLeft.Count > 0)
+                Context.Logger.Warn(
+                    $"{nativeLeft.Count} native-code method(s) could not be restored (throw 0xDEADC0DE): {Tokens(nativeLeft)}");
+            if (stubs.Count > 0)
+                Context.Logger.Warn(
+                    $"{stubs.Count} method(s) still look like NE stubs (possibly not decrypted): {Tokens(stubs)}");
+        }
+
+        private int _restoredBodies;
 
         private bool Find()
         {
@@ -263,6 +300,7 @@ namespace NETReactorSlayer.Core.Stages
                             Context.PeImage.DotNetSafeWriteOffset(rva, newData);
                         else
                             Context.PeImage.DotNetSafeWrite(rva, newData);
+                        _restoredBodies++;
                     }
                 }
                 else
@@ -325,6 +363,7 @@ namespace NETReactorSlayer.Core.Stages
                             out dumpedMethod.extraSections);
                         Context.PeImage.UpdateMethodHeaderInfo(dumpedMethod, mbHeader);
                         dumpedMethods.Add(dumpedMethod);
+                        _restoredBodies++;
                     }
                 }
             }

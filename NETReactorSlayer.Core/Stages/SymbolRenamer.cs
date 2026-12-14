@@ -13,6 +13,7 @@
     along with NETReactorSlayer.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+using System.Linq;
 using NETReactorSlayer.Core.Abstractions;
 using NETReactorSlayer.De4dot;
 using NETReactorSlayer.De4dot.Renamer;
@@ -23,6 +24,15 @@ namespace NETReactorSlayer.Core.Stages
     {
         public void Run(IContext context)
         {
+            // XAML/BAML binds members and x:Class types by name; the renamer does not rewrite BAML.
+            if (!context.Options.ForceRename &&
+                context.Module.Resources.Any(x => x.Name.String.EndsWith(".g.resources")))
+            {
+                context.Logger.Warn("WPF/BAML resources found: renaming skipped so XAML bindings keep working. " +
+                                    "Use --force-rename to rename anyway.");
+                return;
+            }
+
             context.Logger.Info("Renaming obfuscated symbols...");
             var deobfuscator =
                 new DeobfuscatorInfo(context.Module, context.Options.RenameShort).CreateDeobfuscator();

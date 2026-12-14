@@ -51,8 +51,14 @@ namespace NETReactorSlayer.Core.Stages
                     if (count == 0)
                         throw new Exception();
 
-                    Cleaner.AddMethodToBeRemoved(_encryptedResource.DecrypterMethod);
-                    Cleaner.AddResourceToBeRemoved(_encryptedResource.EmbeddedResource);
+                    if (_failures == 0)
+                    {
+                        Cleaner.AddMethodToBeRemoved(_encryptedResource.DecrypterMethod);
+                        Cleaner.AddResourceToBeRemoved(_encryptedResource.EmbeddedResource);
+                    }
+                    else
+                        Context.Logger.Warn(
+                            $"{_failures} string call(s) could not be decrypted; the decrypter and its resource were kept.");
                 }
                 catch { count = InlineStringsDynamically(); }
 
@@ -209,31 +215,33 @@ namespace NETReactorSlayer.Core.Stages
                          .ToArray()))
             {
                 SimpleDeobfuscator.DeobfuscateBlocks(method);
-                for (var i = 0; i < method.Body.Instructions.Count; i++)
-                    try
+                for (var i = 0; i + 1 < method.Body.Instructions.Count; i++)
+                {
+                    if (!method.Body.Instructions[i].IsLdcI4() ||
+                        !method.Body.Instructions[i + 1].OpCode.Equals(OpCodes.Call) ||
+                        method.Body.Instructions[i + 1].Operand is not IMethod calledMethod)
+                        continue;
+
+                    var methodDef = calledMethod.ResolveMethodDef();
+                    if (methodDef is not { HasReturnType: true } || !methodDef.HasParams() ||
+                        methodDef.Parameters.Count != 1 ||
+                        methodDef.Parameters[0].Type.FullName != "System.Int32" ||
+                        !IsDecrypterMethod(methodDef))
+                        continue;
+
+                    string decrypt;
+                    try { decrypt = Decrypt(method.Body.Instructions[i].GetLdcI4Value()); }
+                    catch
                     {
-                        if (!method.Body.Instructions[i].IsLdcI4() ||
-                            !method.Body.Instructions[i + 1].OpCode.Equals(OpCodes.Call))
-                            continue;
-
-                        var methodDef = ((IMethod)method.Body.Instructions[i + 1].Operand).ResolveMethodDef();
-                        if (methodDef != null && methodDef.HasReturnType != true)
-                            continue;
-
-                        if (methodDef != null && (!methodDef.HasParams() || methodDef.Parameters.Count != 1 ||
-                                                  methodDef.Parameters[0].Type.FullName != "System.Int32"))
-                            continue;
-
-                        if (!IsDecrypterMethod(methodDef))
-                            continue;
-
-                        var decrypt = Decrypt(method.Body.Instructions[i].GetLdcI4Value());
-                        method.Body.Instructions[i].OpCode = OpCodes.Nop;
-                        method.Body.Instructions[i + 1].OpCode = OpCodes.Ldstr;
-                        method.Body.Instructions[i + 1].Operand = decrypt;
-                        count++;
+                        _failures++;
+                        continue;
                     }
-                    catch { }
+
+                    method.Body.Instructions[i].OpCode = OpCodes.Nop;
+                    method.Body.Instructions[i + 1].OpCode = OpCodes.Ldstr;
+                    method.Body.Instructions[i + 1].Operand = decrypt;
+                    count++;
+                }
 
                 SimpleDeobfuscator.DeobfuscateBlocks(method);
             }
@@ -248,71 +256,96 @@ namespace NETReactorSlayer.Core.Stages
                 return 0;
 
             long count = 0;
-            MethodDef decrypterMethod = null;
+            var failures = 0;
+            var decrypterMethods = new HashSet<MethodDef>();
             EmbeddedResource encryptedResource = null;
 
             StacktracePatcher.Patch();
-            foreach (var type in Context.Module.GetTypes())
-            foreach (var method in (from x in type.Methods where x.HasBody && x.Body.HasInstructions select x)
-                     .ToArray())
-                for (var i = 0; i < method.Body.Instructions.Count; i++)
-                    try
-                    {
-                        if (!method.Body.Instructions[i].IsLdcI4() ||
-                            !method.Body.Instructions[i + 1].OpCode.Equals(OpCodes.Call))
-                            continue;
+            try
+            {
+                foreach (var type in Context.Module.GetTypes())
+                foreach (var method in (from x in type.Methods where x.HasBody && x.Body.HasInstructions select x)
+                         .ToArray())
+                    for (var i = 0; i < method.Body.Instructions.Count; i++)
+                        try
+                        {
+                            if (!method.Body.Instructions[i].IsLdcI4() ||
+                                !method.Body.Instructions[i + 1].OpCode.Equals(OpCodes.Call))
+                                continue;
 
-                        var methodDef = ((IMethod)method.Body.Instructions[i + 1].Operand).ResolveMethodDef();
-                        if (methodDef is not {HasReturnType: true})
-                            continue;
+                            var methodDef = ((IMethod)method.Body.Instructions[i + 1].Operand).ResolveMethodDef();
+                            if (methodDef is not {HasReturnType: true})
+                                continue;
 
-                        if (TypeEqualityComparer.Instance.Equals(method.DeclaringType, methodDef.DeclaringType))
-                            continue;
+                            if (TypeEqualityComparer.Instance.Equals(method.DeclaringType, methodDef.DeclaringType))
+                                continue;
 
-                        if (methodDef.ReturnType.FullName != "System.String" &&
-                            !(methodDef.DeclaringType != null &&
-                              methodDef.DeclaringType == type &&
-                              methodDef.ReturnType.FullName == "System.Object"))
-                            continue;
+                            if (methodDef.ReturnType.FullName != "System.String" &&
+                                !(methodDef.DeclaringType != null &&
+                                  methodDef.DeclaringType == type &&
+                                  methodDef.ReturnType.FullName == "System.Object"))
+                                continue;
 
-                        if (!methodDef.HasParams() || methodDef.Parameters.Count != 1 ||
-                            methodDef.Parameters[0].Type.FullName != "System.Int32")
-                            continue;
+                            if (!methodDef.HasParams() || methodDef.Parameters.Count != 1 ||
+                                methodDef.Parameters[0].Type.FullName != "System.Int32")
+                                continue;
 
-                        if (!methodDef.Body.Instructions.Any(x =>
-                                x.OpCode.Equals(OpCodes.Callvirt) && x.Operand.ToString()!
-                                    .Contains("System.Reflection.Assembly::GetManifestResourceStream")))
-                            continue;
+                            if (!methodDef.Body.Instructions.Any(x =>
+                                    x.OpCode.Equals(OpCodes.Callvirt) && x.Operand.ToString()!
+                                        .Contains("System.Reflection.Assembly::GetManifestResourceStream")))
+                                continue;
 
-                        var resourceName = DotNetUtils.GetCodeStrings(methodDef)
-                            .FirstOrDefault(name =>
-                                Context.Assembly.GetManifestResourceNames().Any(x => x == name));
+                            var resourceName = DotNetUtils.GetCodeStrings(methodDef)
+                                .FirstOrDefault(name =>
+                                    Context.Assembly.GetManifestResourceNames().Any(x => x == name));
 
-                        if (resourceName == null)
-                            continue;
+                            if (resourceName == null)
+                                continue;
 
-                        var result = (StacktracePatcher.PatchStackTraceGetMethod.MethodToReplace =
-                                Context.Assembly.ManifestModule.ResolveMethod(
-                                    (int)methodDef.ResolveMethodDef().MDToken.Raw) as MethodInfo)
-                            .Invoke(null, new object[] { method.Body.Instructions[i].GetLdcI4Value() });
+                            object result;
+                            try
+                            {
+                                result = (StacktracePatcher.PatchStackTraceGetMethod.MethodToReplace =
+                                        Context.Assembly.ManifestModule.ResolveMethod(
+                                            (int)methodDef.ResolveMethodDef().MDToken.Raw) as MethodInfo)
+                                    .Invoke(null, new object[] { method.Body.Instructions[i].GetLdcI4Value() });
+                            }
+                            catch
+                            {
+                                failures++;
+                                continue;
+                            }
 
-                        if (result is not string operand)
-                            continue;
-                        decrypterMethod ??= methodDef;
-                        if (encryptedResource == null &&
-                            DotNetUtils.GetResource(Context.Module, resourceName) is EmbeddedResource resource)
-                            encryptedResource = resource;
-                        method.Body.Instructions[i].OpCode = OpCodes.Nop;
-                        method.Body.Instructions[i + 1].OpCode = OpCodes.Ldstr;
-                        method.Body.Instructions[i + 1].Operand = operand;
-                        count += 1L;
-                    }
-                    catch { }
+                            if (result is not string operand)
+                            {
+                                failures++;
+                                continue;
+                            }
 
-            if (decrypterMethod == null || encryptedResource == null)
-                return count;
-            Cleaner.AddMethodToBeRemoved(decrypterMethod);
-            Cleaner.AddResourceToBeRemoved(encryptedResource);
+                            decrypterMethods.Add(methodDef);
+                            if (encryptedResource == null &&
+                                DotNetUtils.GetResource(Context.Module, resourceName) is EmbeddedResource resource)
+                                encryptedResource = resource;
+                            method.Body.Instructions[i].OpCode = OpCodes.Nop;
+                            method.Body.Instructions[i + 1].OpCode = OpCodes.Ldstr;
+                            method.Body.Instructions[i + 1].Operand = operand;
+                            count += 1L;
+                        }
+                        catch { }
+            }
+            finally { StacktracePatcher.Unpatch(); }
+
+            // This path matches any "string X(int)" that reads a manifest resource, which can include user code.
+            // Only clean up when the evidence points at exactly one decrypter and every call was inlined.
+            if (decrypterMethods.Count == 1 && failures == 0 && encryptedResource != null)
+            {
+                Cleaner.AddMethodToBeRemoved(decrypterMethods.First());
+                Cleaner.AddResourceToBeRemoved(encryptedResource);
+            }
+            else if (count > 0)
+                Context.Logger.Warn(
+                    $"Dynamic string decryption: {decrypterMethods.Count} candidate method(s), {failures} failure(s); " +
+                    "decrypter method(s) and resource kept.");
 
             return count;
         }
@@ -323,6 +356,7 @@ namespace NETReactorSlayer.Core.Stages
         private EncryptedResource _encryptedResource;
         private readonly Dictionary<MethodDef, string> _decrypterMethods = new();
         private StringDecrypterVersion _stringDecrypterVersion;
+        private int _failures;
 
         private enum StringDecrypterVersion { V37, V38 }
 
@@ -334,6 +368,13 @@ namespace NETReactorSlayer.Core.Stages
             {
                 harmony = new Harmony(HarmonyId);
                 harmony.PatchAll(Assembly.GetExecutingAssembly());
+            }
+
+            public static void Unpatch()
+            {
+                harmony?.UnpatchAll(HarmonyId);
+                harmony = null;
+                PatchStackTraceGetMethod.MethodToReplace = null;
             }
 
             private const string HarmonyId = "_";

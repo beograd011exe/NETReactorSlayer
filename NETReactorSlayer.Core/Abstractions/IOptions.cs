@@ -46,6 +46,9 @@ namespace NETReactorSlayer.Core.Abstractions
         bool NoPause { get; set; }
         bool PreserveAllMdTokens { get; set; }
         bool RenameShort { get; set; }
+        bool ForceRename { get; set; }
+        bool StaticOnly { get; set; }
+        List<string> UnknownArguments { get; }
         RenamerFlags RenamerFlags { get; set; }
         List<IStage> Stages { get; }
     }

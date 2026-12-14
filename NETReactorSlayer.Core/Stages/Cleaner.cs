@@ -97,6 +97,7 @@ namespace NETReactorSlayer.Core.Stages
         {
             if (Context.Options.KeepObfuscatorTypes)
                 return;
+            KeepStillReferenced();
             foreach (var method in MethodsToRemove)
                 try
                 {
@@ -116,6 +117,80 @@ namespace NETReactorSlayer.Core.Stages
 
             foreach (var rsrc in ResourcesToRemove)
                 try { Context.Module.Resources.Remove(Context.Module.Resources.Find(rsrc.Name)); } catch { }
+        }
+
+        // Never delete a method/type that surviving code still calls: e.g. a string decrypter whose call
+        // sites were only partly inlined. Deleting it would leave calls to a missing method in the output.
+        // ponytail: only instruction operands are checked, not signatures/attributes/field types.
+        private void KeepStillReferenced()
+        {
+            var dyingMethods = new HashSet<MethodDef>(MethodsToRemove.Where(x => x?.DeclaringType != null));
+            var dyingTypes = new HashSet<TypeDef>(TypesToRemove.Select(x => x?.ResolveTypeDef()).Where(x => x != null));
+
+            TypeDef DyingTypeOf(TypeDef type)
+            {
+                for (; type != null; type = type.DeclaringType)
+                    if (dyingTypes.Contains(type))
+                        return type;
+                return null;
+            }
+
+            bool IsDying(MethodDef method) => dyingMethods.Contains(method) || DyingTypeOf(method.DeclaringType) != null;
+
+            var keptMethods = new List<MethodDef>();
+            var keptTypes = new List<TypeDef>();
+            bool changed;
+            do
+            {
+                changed = false;
+                foreach (var method in Context.Module.GetTypes().SelectMany(x => x.Methods)
+                             .Where(x => x.HasBody && x.Body.HasInstructions && !IsDying(x)).ToList())
+                foreach (var instr in method.Body.Instructions)
+                {
+                    var target = LocalMember(instr.Operand);
+                    if (target == null)
+                        continue;
+                    if (target is MethodDef targetMethod && dyingMethods.Remove(targetMethod))
+                    {
+                        keptMethods.Add(targetMethod);
+                        changed = true;
+                    }
+
+                    var targetType = target as TypeDef ?? (target as IMemberDef)?.DeclaringType;
+                    if (DyingTypeOf(targetType) is not { } dyingType)
+                        continue;
+                    dyingTypes.Remove(dyingType);
+                    keptTypes.Add(dyingType);
+                    changed = true;
+                }
+            } while (changed);
+
+            if (keptMethods.Count == 0 && keptTypes.Count == 0)
+                return;
+            MethodsToRemove.RemoveAll(x => keptMethods.Contains(x));
+            TypesToRemove.RemoveAll(x => keptTypes.Contains(x.ResolveTypeDef()));
+            Context.Logger.Warn(
+                $"Kept {keptMethods.Count} obfuscator method(s) and {keptTypes.Count} type(s) still referenced by code: " +
+                string.Join(", ", keptMethods.Select(x => $"0x{x.MDToken.Raw:X8}")
+                    .Concat(keptTypes.Select(x => $"0x{x.MDToken.Raw:X8}")).Take(20)));
+        }
+
+        private IMemberRef LocalMember(object operand)
+        {
+            try
+            {
+                IMemberRef member = operand switch
+                {
+                    MethodDef or FieldDef or TypeDef => (IMemberRef)operand,
+                    MethodSpec spec => LocalMember(spec.Method),
+                    MemberRef { DeclaringType.ScopeType: TypeDef } memberRef => memberRef.IsMethodRef
+                        ? memberRef.ResolveMethod()
+                        : memberRef.ResolveField(),
+                    _ => null
+                };
+                return member?.Module == Context.Module ? member : null;
+            }
+            catch { return null; }
         }
 
         private void FixEntrypoint()
@@ -312,8 +387,8 @@ namespace NETReactorSlayer.Core.Stages
             {
                 if (member is MethodDef method)
                 {
+                    // Synchronized is left alone: it is user-visible locking semantics, not obfuscator noise.
                     method.IsNoInlining = false;
-                    method.IsSynchronized = false;
                     method.IsNoOptimization = false;
                 }
 

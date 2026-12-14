@@ -22,6 +22,52 @@ namespace NETReactorSlayer.De4dot
 {
     public static class RandomNameChecker
     {
+        // Words: an acronym (caps not followed by lowercase), a capitalized/lowercase word, or a number.
+        private static readonly Regex WordToken = new(@"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+");
+
+        /// <summary>
+        /// True for names that read like hand-written identifiers: GetSHA256, ReadInt32, FromBase64, Win32Error.
+        /// IsRandom flags any name containing a multi-digit number, so these used to be renamed.
+        /// ponytail: shape heuristic, no dictionary; a random name made only of vowel-bearing words still passes.
+        /// </summary>
+        public static bool LooksReadable(string name)
+        {
+            if (string.IsNullOrEmpty(name))
+                return false;
+            var tokens = WordToken.Matches(name).Cast<Match>().Select(x => x.Value).ToList();
+            if (tokens.Sum(x => x.Length) != name.Length)
+                return false;
+            var words = tokens.Where(x => !IsDigit(x[0])).ToList();
+            if (words.Count == 0 || tokens.Count - words.Count > 2)
+                return false;
+
+            var singleLetters = 0;
+            var hasRealWord = false;
+            foreach (var word in words)
+            {
+                if (word.Length == 1)
+                {
+                    if (++singleLetters > 1)
+                        return false;
+                    continue;
+                }
+
+                if (word.All(IsUpper))
+                {
+                    if (word.Length > 5)
+                        return false;
+                    continue;
+                }
+
+                if (!HasVowel(word))
+                    return false;
+                if (word.Length >= 3)
+                    hasRealWord = true;
+            }
+
+            return hasRealWord;
+        }
+
         public static bool IsNonRandom(string name)
         {
             if (name.Length < 5)

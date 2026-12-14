@@ -84,13 +84,11 @@ namespace NETReactorSlayer.Core
             }
 
             Info.UsesReflection = LoadAssembly();
-            if (!Info.UsesReflection)
-                Logger.Warn("Couldn't load assembly using reflection.");
 
             return true;
         }
 
-        public void Save()
+        public bool Save()
         {
             try
             {
@@ -119,31 +117,39 @@ namespace NETReactorSlayer.Core
                 catch { }
 
                 Logger.Info("Saved to: " + Options.DestFileName);
+                return true;
             }
             catch (Exception ex)
             {
                 Logger.Error($"Failed to write output '{Options.DestPath}' ({ex.GetType().Name}): {ex.Message}");
+                return false;
             }
         }
 
         private bool LoadAssembly()
         {
-            try
+            if (Options.StaticOnly)
             {
-                Assembly = Assembly.Load(Options.SourcePath);
-                return true;
-            }
-            catch
-            {
-                try
-                {
-                    Assembly = Assembly.UnsafeLoadFrom(Options.SourcePath);
-                    return true;
-                }
-                catch { }
+                Logger.Info("Static-only mode: target code will not be loaded or executed.");
+                return false;
             }
 
-            return false;
+            // Loading the target lets StringDecrypter / ControlFlowDeobfuscator fall back to running its code
+            // (MethodInfo.Invoke, FieldInfo.GetValue -> type initializers). Use --static-only on hostile samples.
+            try
+            {
+                Assembly = Assembly.UnsafeLoadFrom(Options.SourcePath);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                var hint = ex is BadImageFormatException
+                    ? " Bitness or runtime mismatch: try the x64 CLI, or the net48 build for .NET Framework targets."
+                    : string.Empty;
+                Logger.Warn($"Couldn't load assembly using reflection ({ex.GetType().Name}: {ex.Message}). " +
+                            $"Dynamic fallbacks disabled.{hint}");
+                return false;
+            }
         }
 
         private static ModuleContext GetModuleContext()

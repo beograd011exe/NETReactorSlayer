@@ -87,7 +87,10 @@ namespace NETReactorSlayer.Core
                 "--keep-types BOOL", "               Keep obfuscator types, methods, fields, etc... (False)",
                 "--preserve-all BOOL", "             Preserve all metadata tokens (False)",
                 "--keep-max-stack BOOL", "           Keep old max stack value (False)",
-                "--no-pause BOOL", "                 Close cli immediately after deobfuscation (False)"
+                "--no-pause BOOL", "                 Close cli immediately after deobfuscation (False)",
+                "--static-only BOOL", "              Never load or run target code; disables dynamic fallbacks (False)",
+                "--force-rename BOOL", "             Rename even when WPF/BAML resources are present (False)",
+                "", "                                 BOOL is optional: a bare flag means True"
             };
             Console.Write("  Usage: ");
             Console.ForegroundColor = ConsoleColor.Gray;

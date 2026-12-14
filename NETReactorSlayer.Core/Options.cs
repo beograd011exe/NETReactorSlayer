@@ -13,13 +13,13 @@
     along with NETReactorSlayer.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using NETReactorSlayer.Core.Abstractions;
 using NETReactorSlayer.Core.Stages;
 using NETReactorSlayer.De4dot.Renamer;
-using MemberInfo = System.Reflection.MemberInfo;
 
 namespace NETReactorSlayer.Core
 {
@@ -31,133 +31,82 @@ namespace NETReactorSlayer.Core
             for (var i = 0; i < args.Count; i++)
             {
                 var key = args[i];
-                if (File.Exists(key))
+                if (!key.StartsWith("--"))
                 {
-                    path = key;
+                    if (File.Exists(key))
+                        path = key;
+                    else
+                        UnknownArguments.Add(key);
                     continue;
                 }
 
-                if (args.Count < i + 2)
-                    break;
-                var value = args[i + 1];
-                if (bool.TryParse(value, out var flag))
+                // "--rename" takes a FLAGS string, optionally followed by a BOOL (the GUI sends "--rename ntmfe False").
+                if (key == "--rename")
                 {
-                    i++;
-                    if (!flag)
-                        switch (key)
-                        {
-                            case "--dec-methods":
-                                RemoveStage(typeof(MethodDecrypter));
-                                MethodDecrypter = false;
-                                continue;
-                            case "--fix-proxy":
-                                RemoveStage(typeof(ProxyCallFixer));
-                                ProxyCallFixer = false;
-                                continue;
-                            case "--dec-strings":
-                                RemoveStage(typeof(StringDecrypter));
-                                StringDecrypter = false;
-                                continue;
-                            case "--dec-rsrc":
-                                RemoveStage(typeof(ResourceResolver));
-                                ResourceResolver = false;
-                                continue;
-                            case "--dec-bools":
-                                RemoveStage(typeof(BooleanDecrypter));
-                                BooleanDecrypter = false;
-                                continue;
-                            case "--deob-cflow":
-                                RemoveStage(typeof(ControlFlowDeobfuscator));
-                                ControlFlowDeobfuscator = false;
-                                continue;
-                            case "--deob-tokens":
-                                RemoveStage(typeof(TokenDeobfuscator));
-                                TokenDeobfuscator = false;
-                                continue;
-                            case "--dump-asm":
-                                RemoveStage(typeof(AssemblyResolver));
-                                AssemblyResolver = false;
-                                continue;
-                            case "--dump-costura":
-                                RemoveStage(typeof(CosturaDumper));
-                                CosturaDumper = false;
-                                continue;
-                            case "--inline-methods":
-                                RemoveStage(typeof(MethodInliner));
-                                MethodInliner = false;
-                                continue;
-                            case "--rem-antis":
-                                RemoveStage(typeof(AntiManipulationPatcher));
-                                AntiManipulationPatcher = false;
-                                continue;
-                            case "--rem-sn":
-                                RemoveStage(typeof(StrongNamePatcher));
-                                StrongNamePatcher = false;
-                                continue;
-                            case "--rem-calls":
-                                RemoveCallsToObfuscatorTypes = false;
-                                continue;
-                            case "--rem-junks":
-                                RemoveJunks = false;
-                                continue;
-                        }
-
-                    switch (key)
+                    if (i + 1 < args.Count && !args[i + 1].StartsWith("--") && !bool.TryParse(args[i + 1], out _))
+                        RenamerFlags = ParseRenamerFlags(args[++i]);
+                    if (i + 1 < args.Count && bool.TryParse(args[i + 1], out var renameOn))
                     {
-                        case "--keep-types":
-                            KeepObfuscatorTypes = flag;
-                            break;
-                        case "--preserve-all":
-                            PreserveAllMdTokens = flag;
-                            break;
-                        case "--keep-max-stack":
-                            KeepOldMaxStackValue = flag;
-                            break;
-                        case "--no-pause":
-                            NoPause = flag;
-                            break;
+                        i++;
+                        SymbolRenamer = renameOn;
                     }
+
+                    continue;
+                }
+
+                // Every other switch is a BOOL whose value is optional: a bare flag means True.
+                var flag = true;
+                if (i + 1 < args.Count && bool.TryParse(args[i + 1], out var parsed))
+                {
+                    flag = parsed;
+                    i++;
                 }
 
                 switch (key)
                 {
-                    case "--dont-rename":
-                        SymbolRenamer = false;
-                        RemoveStage(typeof(SymbolRenamer));
-                        break;
-                    case "--rename":
-                    {
-                        var chars = value.ToCharArray();
-                        RenamerFlags = RenamerFlags.RenameMethodArgs | RenamerFlags.RenameGenericParams;
-                        foreach (var @char in chars)
-                            switch (@char)
-                            {
-                                case 'n':
-                                    RenamerFlags |= RenamerFlags.RenameNamespaces;
-                                    break;
-                                case 't':
-                                    RenamerFlags |= RenamerFlags.RenameTypes;
-                                    break;
-                                case 'm':
-                                    RenamerFlags |= RenamerFlags.RenameMethods;
-                                    break;
-                                case 'f':
-                                    RenamerFlags |= RenamerFlags.RenameFields;
-                                    break;
-                                case 'p':
-                                    RenamerFlags |= RenamerFlags.RenameProperties | RenamerFlags.RestoreProperties |
-                                                    RenamerFlags.RestorePropertiesFromNames;
-                                    break;
-                                case 'e':
-                                    RenamerFlags |= RenamerFlags.RenameEvents | RenamerFlags.RestoreEvents |
-                                                    RenamerFlags.RestoreEventsFromNames;
-                                    break;
-                            }
-
-                        break;
-                    }
+                    case "--dec-methods": MethodDecrypter = flag; break;
+                    case "--fix-proxy": ProxyCallFixer = flag; break;
+                    case "--dec-strings": StringDecrypter = flag; break;
+                    case "--dec-rsrc": ResourceResolver = flag; break;
+                    case "--dec-bools": BooleanDecrypter = flag; break;
+                    case "--deob-cflow": ControlFlowDeobfuscator = flag; break;
+                    case "--deob-tokens": TokenDeobfuscator = flag; break;
+                    case "--dump-asm": AssemblyResolver = flag; break;
+                    case "--dump-costura": CosturaDumper = flag; break;
+                    case "--inline-methods": MethodInliner = flag; break;
+                    case "--rem-antis": AntiManipulationPatcher = flag; break;
+                    case "--rem-sn": StrongNamePatcher = flag; break;
+                    case "--rem-calls": RemoveCallsToObfuscatorTypes = flag; break;
+                    case "--rem-junks": RemoveJunks = flag; break;
+                    case "--keep-types": KeepObfuscatorTypes = flag; break;
+                    case "--preserve-all": PreserveAllMdTokens = flag; break;
+                    case "--keep-max-stack": KeepOldMaxStackValue = flag; break;
+                    case "--no-pause": NoPause = flag; break;
+                    case "--rename-short": RenameShort = flag; break;
+                    case "--dont-rename": SymbolRenamer = !flag; break;
+                    case "--force-rename": ForceRename = flag; break;
+                    case "--static-only": StaticOnly = flag; break;
+                    default: UnknownArguments.Add(key); break;
                 }
             }
+
+            var enabled = new Dictionary<Type, bool>
+            {
+                [typeof(MethodDecrypter)] = MethodDecrypter,
+                [typeof(ProxyCallFixer)] = ProxyCallFixer,
+                [typeof(StringDecrypter)] = StringDecrypter,
+                [typeof(ResourceResolver)] = ResourceResolver,
+                [typeof(BooleanDecrypter)] = BooleanDecrypter,
+                [typeof(ControlFlowDeobfuscator)] = ControlFlowDeobfuscator,
+                [typeof(TokenDeobfuscator)] = TokenDeobfuscator,
+                [typeof(AssemblyResolver)] = AssemblyResolver,
+                [typeof(CosturaDumper)] = CosturaDumper,
+                [typeof(MethodInliner)] = MethodInliner,
+                [typeof(AntiManipulationPatcher)] = AntiManipulationPatcher,
+                [typeof(StrongNamePatcher)] = StrongNamePatcher,
+                [typeof(SymbolRenamer)] = SymbolRenamer
+            };
+            Stages.RemoveAll(stage => enabled.TryGetValue(stage.GetType(), out var on) && !on);
 
             if (path == string.Empty)
                 return;
@@ -169,10 +118,28 @@ namespace NETReactorSlayer.Core
             DestFileName = $"{SourceFileName}_Slayed{SourceFileExt}";
         }
 
-        private void RemoveStage(MemberInfo memberInfo) =>
-            Stages.Remove(
-                Stages.FirstOrDefault(x =>
-                    x.GetType().Name == memberInfo.Name));
+        private static RenamerFlags ParseRenamerFlags(string chars)
+        {
+            var flags = RenamerFlags.RenameMethodArgs | RenamerFlags.RenameGenericParams;
+            foreach (var @char in chars)
+                switch (@char)
+                {
+                    case 'n': flags |= RenamerFlags.RenameNamespaces; break;
+                    case 't': flags |= RenamerFlags.RenameTypes; break;
+                    case 'm': flags |= RenamerFlags.RenameMethods; break;
+                    case 'f': flags |= RenamerFlags.RenameFields; break;
+                    case 'p':
+                        flags |= RenamerFlags.RenameProperties | RenamerFlags.RestoreProperties |
+                                 RenamerFlags.RestorePropertiesFromNames;
+                        break;
+                    case 'e':
+                        flags |= RenamerFlags.RenameEvents | RenamerFlags.RestoreEvents |
+                                 RenamerFlags.RestoreEventsFromNames;
+                        break;
+                }
+
+            return flags;
+        }
 
         public string SourceDir { get; set; }
         public string SourceFileExt { get; set; }
@@ -200,6 +167,9 @@ namespace NETReactorSlayer.Core
         public bool NoPause { get; set; }
         public bool PreserveAllMdTokens { get; set; }
         public bool RenameShort { get; set; }
+        public bool ForceRename { get; set; }
+        public bool StaticOnly { get; set; }
+        public List<string> UnknownArguments { get; } = new();
 
         public RenamerFlags RenamerFlags { get; set; } =
             RenamerFlags.RenameNamespaces |
