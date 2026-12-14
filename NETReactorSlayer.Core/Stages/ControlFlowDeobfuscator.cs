@@ -47,13 +47,22 @@ namespace NETReactorSlayer.Core.Stages
                          (from x in type.Methods where x.HasBody && x.Body.HasInstructions select x).ToArray()))
                 try
                 {
-                    var changed = ConstantPropagation.InlineConstantCalls(method) +
-                                  ConstantPropagation.InlineSingleAssignedInts(method) +
-                                  ConstantPropagation.InlineStateLocals(method);
-                    if (changed == 0)
-                        continue;
-                    folded += changed;
-                    SimpleDeobfuscator.DeobfuscateBlocks(method);
+                    // Iterate to a fixpoint: folding a state load to a constant lets de4dot delete the dead
+                    // dispatcher block it guarded, which exposes the next state load, and so on. NE flattening
+                    // needs several rounds; one pass only peels the outer layer. Capped so a stuck method can't spin.
+                    for (var round = 0; round < 16; round++)
+                    {
+                        var changed = ConstantPropagation.InlineConstantCalls(method) +
+                                      ConstantPropagation.InlineSingleAssignedInts(method) +
+                                      ConstantPropagation.InlineStateLocals(method);
+                        ConstantPropagation.FoldKnownStateJumps(method);
+                        var before = method.Body.Instructions.Count;
+                        SimpleDeobfuscator.DeobfuscateBlocks(method);
+                        folded += changed;
+                        // Stop when nothing was folded and de4dot removed no instructions this round.
+                        if (changed == 0 && method.Body.Instructions.Count == before)
+                            break;
+                    }
                 }
                 catch { }
 
