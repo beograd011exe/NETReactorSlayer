@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Linq;
 using de4dot.blocks;
 using de4dot.blocks.cflow;
@@ -60,6 +60,14 @@ namespace NETReactorSlayer.Core.Helper
         public static int InlineSingleAssignedInts(MethodDef method)
         {
             var body = method.Body;
+            // A stloc that is a jump target can receive different stack values from different predecessors
+            // (NE's dispatcher: "ldc 3; br L" ... "ldc 10; L: stloc s"), so the ldc right before it proves nothing.
+            var targets = new HashSet<Instruction>(body.Instructions.SelectMany(x => x.Operand switch
+            {
+                Instruction t => new[] { t },
+                Instruction[] ts => ts,
+                _ => System.Array.Empty<Instruction>()
+            }).Concat(body.ExceptionHandlers.SelectMany(eh => new[] { eh.TryStart, eh.HandlerStart, eh.FilterStart })));
             var stores = new Dictionary<Local, int>();
             var values = new Dictionary<Local, int>();
             var addressTaken = new HashSet<Local>();
@@ -74,7 +82,7 @@ namespace NETReactorSlayer.Core.Helper
                 else if (instr.IsStloc())
                 {
                     stores[local] = stores.TryGetValue(local, out var n) ? n + 1 : 1;
-                    if (i > 0 && body.Instructions[i - 1].IsLdcI4())
+                    if (i > 0 && body.Instructions[i - 1].IsLdcI4() && !targets.Contains(instr))
                         values[local] = body.Instructions[i - 1].GetLdcI4Value();
                     else
                         values.Remove(local);

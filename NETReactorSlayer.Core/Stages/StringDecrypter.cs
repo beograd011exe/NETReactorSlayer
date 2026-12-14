@@ -302,6 +302,7 @@ namespace NETReactorSlayer.Core.Stages
 
             long count = 0;
             var failures = 0;
+            Exception firstFailure = null;
             var decrypterMethods = new HashSet<MethodDef>();
             EmbeddedResource encryptedResource = null;
 
@@ -355,9 +356,10 @@ namespace NETReactorSlayer.Core.Stages
                                             (int)methodDef.ResolveMethodDef().MDToken.Raw) as MethodInfo)
                                     .Invoke(null, new object[] { method.Body.Instructions[i].GetLdcI4Value() });
                             }
-                            catch
+                            catch (Exception ex)
                             {
                                 failures++;
+                                firstFailure ??= ex is TargetInvocationException { InnerException: { } inner } ? inner : ex;
                                 continue;
                             }
 
@@ -391,6 +393,10 @@ namespace NETReactorSlayer.Core.Stages
                 Context.Logger.Warn(
                     $"Dynamic string decryption: {decrypterMethods.Count} candidate method(s), {failures} failure(s); " +
                     "decrypter method(s) and resource kept.");
+
+            if (firstFailure != null)
+                Context.Logger.Warn($"Dynamic string decryption: {failures} call(s) failed, first: " +
+                                    $"{firstFailure.GetType().Name}: {firstFailure.Message}");
 
             return count;
         }
