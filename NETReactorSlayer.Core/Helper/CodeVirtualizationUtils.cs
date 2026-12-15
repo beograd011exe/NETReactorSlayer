@@ -13,7 +13,9 @@
     along with NETReactorSlayer.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+using System.Collections.Generic;
 using System.Linq;
+using dnlib.DotNet;
 using dnlib.DotNet.Emit;
 using NETReactorSlayer.Core.Abstractions;
 
@@ -21,6 +23,62 @@ namespace NETReactorSlayer.Core.Helper
 {
     internal class CodeVirtualizationUtils
     {
+        // NE's VM wraps each real method as a stub whose whole body is a call to one dispatcher entry:
+        //   object[] Entry(int methodIndex, object[] args, object instance)
+        // The real body runs as encrypted VM bytecode, so the method can't be decompiled; this finds the
+        // dispatcher and lists the stubs that call it, with the VM index each passes, so the analyst sees
+        // exactly which methods are still virtualized and where they went.
+        public static MethodDef FindVmEntry(IContext context)
+        {
+            foreach (var method in context.Module.GetTypes().SelectMany(t => t.Methods))
+                if (method.IsStatic && method.MethodSig != null && method.MethodSig.Params.Count == 3 &&
+                    method.MethodSig.RetType.FullName == "System.Object[]" &&
+                    method.MethodSig.Params[0].FullName == "System.Int32" &&
+                    method.MethodSig.Params[1].FullName == "System.Object" &&
+                    method.MethodSig.Params[2].FullName == "System.Object" &&
+                    CallersOf(context, method).Skip(1).Any()) // real dispatcher has many callers
+                    return method;
+            return null;
+        }
+
+        public static List<KeyValuePair<MethodDef, int>> GetVirtualizedStubs(IContext context, MethodDef vmEntry)
+        {
+            var result = new List<KeyValuePair<MethodDef, int>>();
+            if (vmEntry == null)
+                return result;
+            foreach (var method in context.Module.GetTypes()
+                         .SelectMany(t => t.Methods.Where(x => x.HasBody && x.Body.HasInstructions)))
+            {
+                if (method == vmEntry)
+                    continue;
+                var instrs = method.Body.Instructions;
+                for (var i = 0; i < instrs.Count; i++)
+                {
+                    if (instrs[i].OpCode.Code != Code.Call ||
+                        instrs[i].Operand is not IMethod called ||
+                        called.ResolveMethodDef() != vmEntry)
+                        continue;
+                    var index = -1;
+                    for (var j = i - 1; j >= 0; j--)
+                        if (instrs[j].IsLdcI4())
+                        {
+                            index = instrs[j].GetLdcI4Value();
+                            break;
+                        }
+
+                    result.Add(new KeyValuePair<MethodDef, int>(method, index));
+                    break;
+                }
+            }
+
+            return result;
+        }
+
+        private static IEnumerable<MethodDef> CallersOf(IContext context, MethodDef target) =>
+            context.Module.GetTypes().SelectMany(t => t.Methods)
+                .Where(m => m != target && m.HasBody && m.Body.HasInstructions &&
+                            m.Body.Instructions.Any(x => x.Operand is IMethod im && im.ResolveMethodDef() == target));
+
         public static bool Detect(IContext context)
         {
             var array = new[]

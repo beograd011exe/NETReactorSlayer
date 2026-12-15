@@ -122,10 +122,42 @@ namespace NETReactorSlayer.Core
                     context.Logger.Warn("Couldn't find any outline method.");
 
             if (CodeVirtualizationUtils.Detect(context))
+            {
                 context.Logger.Warn(
                     "WARNING: CODE VIRTUALIZATION HAS BEEN DETECTED, INCOMPLETE DEOBFUSCATION OF THE ASSEMBLY MAY RESULT.");
+                ReportVirtualizedMethods(context);
+            }
 
             return context.Save();
+        }
+
+        // Inventory the methods whose bodies are still virtualized (thin stubs into NE's VM dispatcher), so the
+        // user knows exactly what the slayer could not recover and where to focus manual analysis.
+        private static void ReportVirtualizedMethods(IContext context)
+        {
+            try
+            {
+                var vmEntry = CodeVirtualizationUtils.FindVmEntry(context);
+                var stubs = CodeVirtualizationUtils.GetVirtualizedStubs(context, vmEntry);
+                if (stubs.Count == 0)
+                    return;
+
+                context.Logger.Warn($"{stubs.Count} method(s) remain virtualized (bodies run inside the VM):");
+                foreach (var stub in stubs.Take(10))
+                    context.Logger.Warn(
+                        $"  0x{stub.Key.MDToken.Raw:X8} vm#{stub.Value,-4} {stub.Key.FullName}");
+                if (stubs.Count > 10)
+                    context.Logger.Warn($"  ... and {stubs.Count - 10} more");
+
+                var lines = stubs
+                    .OrderBy(x => x.Value)
+                    .Select(x => $"0x{x.Key.MDToken.Raw:X8}\tvm#{x.Value}\t{x.Key.FullName}");
+                var path = System.IO.Path.Combine(context.Options.SourceDir,
+                    context.Options.SourceFileName + "_virtualized.txt");
+                System.IO.File.WriteAllLines(path, lines);
+                context.Logger.Info("Virtualized-method list saved to: " + System.IO.Path.GetFileName(path));
+            }
+            catch { }
         }
     }
 }
