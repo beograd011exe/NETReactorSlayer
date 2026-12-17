@@ -1,4 +1,4 @@
-﻿/*
+/*
     Copyright (C) 2021 CodeStrikers.org
     This file is part of NETReactorSlayer.
     NETReactorSlayer is free software: you can redistribute it and/or modify
@@ -123,9 +123,14 @@ namespace NETReactorSlayer.Core
 
             if (CodeVirtualizationUtils.Detect(context))
             {
-                context.Logger.Warn(
-                    "WARNING: CODE VIRTUALIZATION HAS BEEN DETECTED, INCOMPLETE DEOBFUSCATION OF THE ASSEMBLY MAY RESULT.");
-                ReportVirtualizedMethods(context);
+                // The dispatcher still exists after devirtualization, so report what is left, not what was found.
+                var remaining = ReportVirtualizedMethods(context);
+                if (remaining > 0)
+                    context.Logger.Warn(
+                        "WARNING: CODE VIRTUALIZATION HAS BEEN DETECTED, INCOMPLETE DEOBFUSCATION OF THE ASSEMBLY MAY RESULT.");
+                else if (CodeVirtualization.RestoredMethods > 0)
+                    context.Logger.Info(
+                        $"Code virtualization present: {CodeVirtualization.RestoredMethods} virtualized method(s) were restored.");
             }
 
             return context.Save();
@@ -133,14 +138,15 @@ namespace NETReactorSlayer.Core
 
         // Inventory the methods whose bodies are still virtualized (thin stubs into NE's VM dispatcher), so the
         // user knows exactly what the slayer could not recover and where to focus manual analysis.
-        private static void ReportVirtualizedMethods(IContext context)
+        // Returns how many stubs are left.
+        private static int ReportVirtualizedMethods(IContext context)
         {
             try
             {
                 var vmEntry = CodeVirtualizationUtils.FindVmEntry(context);
                 var stubs = CodeVirtualizationUtils.GetVirtualizedStubs(context, vmEntry);
                 if (stubs.Count == 0)
-                    return;
+                    return 0;
 
                 context.Logger.Warn($"{stubs.Count} method(s) remain virtualized (bodies run inside the VM):");
                 foreach (var stub in stubs.Take(10))
@@ -156,8 +162,12 @@ namespace NETReactorSlayer.Core
                     context.Options.SourceFileName + "_virtualized.txt");
                 System.IO.File.WriteAllLines(path, lines);
                 context.Logger.Info("Virtualized-method list saved to: " + System.IO.Path.GetFileName(path));
+                return stubs.Count;
             }
-            catch { }
+            catch
+            {
+                return 0;
+            }
         }
     }
 }

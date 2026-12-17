@@ -1,4 +1,4 @@
-﻿/*
+/*
     Copyright (C) 2021 CodeStrikers.org
     This file is part of NETReactorSlayer.
     NETReactorSlayer is free software: you can redistribute it and/or modify
@@ -65,6 +65,7 @@ namespace NETReactorSlayer.Core
                 switch (key)
                 {
                     case "--dec-methods": MethodDecrypter = flag; break;
+                    case "--devirt": CodeVirtualization = flag; break;
                     case "--fix-proxy": ProxyCallFixer = flag; break;
                     case "--dec-strings": StringDecrypter = flag; break;
                     case "--dec-rsrc": ResourceResolver = flag; break;
@@ -92,6 +93,7 @@ namespace NETReactorSlayer.Core
 
             var enabled = new Dictionary<Type, bool>
             {
+                [typeof(CodeVirtualization)] = CodeVirtualization,
                 [typeof(MethodDecrypter)] = MethodDecrypter,
                 [typeof(ProxyCallFixer)] = ProxyCallFixer,
                 [typeof(StringDecrypter)] = StringDecrypter,
@@ -154,6 +156,7 @@ namespace NETReactorSlayer.Core
         public bool ControlFlowDeobfuscator { get; set; } = true;
         public bool CosturaDumper { get; set; } = true;
         public bool MethodDecrypter { get; set; } = true;
+        public bool CodeVirtualization { get; set; } = true;
         public bool MethodInliner { get; set; } = true;
         public bool RemoveCallsToObfuscatorTypes { get; set; } = true;
         public bool SymbolRenamer { get; set; } = true;
@@ -184,6 +187,9 @@ namespace NETReactorSlayer.Core
 
         public List<IStage> Stages { get; set; } = new()
         {
+            // Devirtualization runs first: it turns NE VM stubs back into ordinary IL so every later
+            // pass (string decryption, control flow, cleanup, renaming) sees normal method bodies.
+            new CodeVirtualization(),
             new MethodDecrypter(),
             new ControlFlowDeobfuscator(),
             new AntiManipulationPatcher(),

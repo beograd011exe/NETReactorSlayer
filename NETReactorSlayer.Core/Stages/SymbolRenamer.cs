@@ -13,7 +13,10 @@
     along with NETReactorSlayer.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+using System;
 using System.Linq;
+using dnlib.DotNet;
+using dnlib.DotNet.Resources;
 using NETReactorSlayer.Core.Abstractions;
 using NETReactorSlayer.De4dot;
 using NETReactorSlayer.De4dot.Renamer;
@@ -25,8 +28,7 @@ namespace NETReactorSlayer.Core.Stages
         public void Run(IContext context)
         {
             // XAML/BAML binds members and x:Class types by name; the renamer does not rewrite BAML.
-            if (!context.Options.ForceRename &&
-                context.Module.Resources.Any(x => x.Name.String.EndsWith(".g.resources")))
+            if (!context.Options.ForceRename && HasBaml(context))
             {
                 context.Logger.Warn("WPF/BAML resources found: renaming skipped so XAML bindings keep working. " +
                                     "Use --force-rename to rename anyway.");
@@ -39,6 +41,25 @@ namespace NETReactorSlayer.Core.Stages
             var obfuscatedFile = new ObfuscatedFile(context.Module, deobfuscator);
             obfuscatedFile.DeobfuscatorOptions.RenamerFlags = context.Options.RenamerFlags;
             new Renamer(obfuscatedFile).Rename();
+        }
+
+        // A WinForms app can carry an empty or non-WPF "*.g.resources" (seen as a decoy), so look inside it.
+        private static bool HasBaml(IContext context)
+        {
+            foreach (var resource in context.Module.Resources.OfType<EmbeddedResource>()
+                         .Where(x => x.Name.String.EndsWith(".g.resources")))
+                try
+                {
+                    if (ResourceReader.Read(context.Module, resource.CreateReader()).ResourceElements
+                        .Any(x => x.Name.EndsWith(".baml", StringComparison.OrdinalIgnoreCase)))
+                        return true;
+                }
+                catch
+                {
+                    return true; // unreadable: assume WPF rather than risk breaking XAML bindings
+                }
+
+            return false;
         }
     }
 }

@@ -1,4 +1,4 @@
-﻿/*
+/*
     Copyright (C) 2021 CodeStrikers.org
     This file is part of NETReactorSlayer.
     NETReactorSlayer is free software: you can redistribute it and/or modify
@@ -90,6 +90,7 @@ namespace NETReactorSlayer.Core
                 "--no-pause BOOL", "                 Close cli immediately after deobfuscation (False)",
                 "--static-only BOOL", "              Never load or run target code; disables dynamic fallbacks (False)",
                 "--force-rename BOOL", "             Rename even when WPF/BAML resources are present (False)",
+                "--devirt BOOL", "                   Restore code-virtualized (VM) method bodies (True)",
                 "", "                                 BOOL is optional: a bare flag means True"
             };
             Console.Write("  Usage: ");

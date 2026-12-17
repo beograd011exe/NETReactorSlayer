@@ -1,4 +1,4 @@
-﻿/*
+/*
     Copyright (C) 2021 CodeStrikers.org
     This file is part of NETReactorSlayer.
     NETReactorSlayer is free software: you can redistribute it and/or modify
@@ -34,7 +34,10 @@ namespace NETReactorSlayer.Core.Helper
                 if (method.IsStatic && method.MethodSig != null && method.MethodSig.Params.Count == 3 &&
                     method.MethodSig.RetType.FullName == "System.Object[]" &&
                     method.MethodSig.Params[0].FullName == "System.Int32" &&
-                    method.MethodSig.Params[1].FullName == "System.Object" &&
+                    // NE passes the stub's arguments as an object[] ("IncludeSpec(int, object[], object)"),
+                    // but a few builds declare the same slot as System.Object. Accept both shapes.
+                    (method.MethodSig.Params[1].FullName == "System.Object" ||
+                     method.MethodSig.Params[1].FullName == "System.Object[]") &&
                     method.MethodSig.Params[2].FullName == "System.Object" &&
                     CallersOf(context, method).Skip(1).Any()) // real dispatcher has many callers
                     return method;
@@ -78,6 +81,28 @@ namespace NETReactorSlayer.Core.Helper
             context.Module.GetTypes().SelectMany(t => t.Methods)
                 .Where(m => m != target && m.HasBody && m.Body.HasInstructions &&
                             m.Body.Instructions.Any(x => x.Operand is IMethod im && im.ResolveMethodDef() == target));
+
+        /// <summary>Breadth-first walk over the methods called by <paramref name="root" />, up to a depth limit.</summary>
+        public static IEnumerable<MethodDef> GetCallGraph(MethodDef root, int depth)
+        {
+            var seen = new HashSet<MethodDef> { root };
+            var queue = new Queue<(MethodDef Method, int Depth)>();
+            queue.Enqueue((root, 0));
+            while (queue.Count > 0)
+            {
+                var (method, currentDepth) = queue.Dequeue();
+                yield return method;
+                if (currentDepth >= depth || !method.HasBody || !method.Body.HasInstructions)
+                    continue;
+
+                foreach (var called in method.Body.Instructions
+                             .Where(x => x.Operand is IMethod)
+                             .Select(x => ((IMethod)x.Operand).ResolveMethodDef())
+                             .Where(x => x != null && x.HasBody && x.Body.HasInstructions))
+                    if (seen.Add(called))
+                        queue.Enqueue((called, currentDepth + 1));
+            }
+        }
 
         public static bool Detect(IContext context)
         {

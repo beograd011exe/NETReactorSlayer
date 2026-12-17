@@ -1,4 +1,4 @@
-﻿/*
+/*
     Copyright (C) 2021 CodeStrikers.org
     This file is part of NETReactorSlayer.
     NETReactorSlayer is free software: you can redistribute it and/or modify
@@ -39,7 +39,7 @@ namespace NETReactorSlayer.Core.Stages
                 using (_encryptedResource)
                 {
                     DeobUtils.DecryptAndAddResources(Context.Module,
-                        () => Decompress(_encryptedResource.Decrypt()));
+                        () => PayloadDecompressor.Decompress(_encryptedResource.Decrypt()));
 
                     foreach (var methodToRemove in _methodToRemove)
                         Cleaner.AddCallToBeRemoved(methodToRemove.ResolveMethodDef());
@@ -51,7 +51,8 @@ namespace NETReactorSlayer.Core.Stages
             }
             catch (Exception ex)
             {
-                Context.Logger.Error($"An unexpected error occurred during decrypting resources. {ex.Message}.");
+                Context.Logger.Error(
+                    $"An unexpected error occurred during decrypting resources. {ex.GetType().Name}: {ex.Message}");
             }
         }
 
@@ -118,20 +119,6 @@ namespace NETReactorSlayer.Core.Stages
                 .FirstOrDefault(calledMethod =>
                     EncryptedResource.IsKnownDecrypter(calledMethod, additionalTypes, checkResource));
         }
-
-        private static byte[] Decompress(byte[] bytes)
-        {
-            try { return QuickLz.Decompress(bytes); }
-            catch
-            {
-                try { return DeobUtils.BrotliDecompress(bytes); }
-                catch {                
-                    try { return DeobUtils.Inflate(bytes, true); }
-                    catch { return null; }
-                }
-            }
-        }
-
 
         private IContext Context { get; set; }
         private EncryptedResource _encryptedResource;

@@ -1,4 +1,4 @@
-﻿/*
+/*
     Copyright (C) 2021 CodeStrikers.org
     This file is part of NETReactorSlayer.
     NETReactorSlayer is free software: you can redistribute it and/or modify
@@ -61,6 +61,45 @@ namespace NETReactorSlayer.Core.Helper
                 DotNetUtils.RestoreBody(method, instructions, exceptionHandlers);
             }
             catch { }
+        }
+
+        /// <summary>
+        /// de4dot's <see cref="BlocksCflowDeobfuscator"/> peels one dispatcher layer per run and only sees the
+        /// switch once the "br trampoline" blocks in front of it are gone, so a single pass leaves NET Reactor
+        /// 6.x flattening in place. Repeat simplify -> cflow -> restore until the body stops shrinking.
+        /// Returns the number of rounds that actually removed code.
+        /// </summary>
+        public static int DeobfuscateCflowLoop(MethodDef method)
+        {
+            if (method?.Body?.Instructions == null)
+                return 0;
+            var rounds = 0;
+            try
+            {
+                for (var round = 0; round < MaxCflowRounds; round++)
+                {
+                    var before = method.Body.Instructions.Count;
+                    method.Body.SimplifyBranches();
+                    method.Body.OptimizeBranches();
+                    _blocksCflowDeob = new BlocksCflowDeobfuscator();
+                    var blocks = new Blocks(method);
+                    blocks.MethodBlocks.GetAllBlocks();
+                    blocks.RemoveDeadBlocks();
+                    blocks.RepartitionBlocks();
+                    blocks.UpdateBlocks();
+                    _blocksCflowDeob.Initialize(blocks);
+                    _blocksCflowDeob.Deobfuscate();
+                    blocks.RepartitionBlocks();
+                    blocks.GetCode(out var instructions, out var exceptionHandlers);
+                    DotNetUtils.RestoreBody(method, instructions, exceptionHandlers);
+                    if (method.Body.Instructions.Count >= before)
+                        break;
+                    rounds++;
+                }
+            }
+            catch { }
+
+            return rounds;
         }
 
         private static void Deobfuscate(MethodDef method, Action<Blocks> handler)
@@ -150,6 +189,8 @@ namespace NETReactorSlayer.Core.Helper
 
 
         private static BlocksCflowDeobfuscator _blocksCflowDeob = new();
+
+        private const int MaxCflowRounds = 12;
 
         private static readonly Dictionary<MethodDef, SimpleDeobFlags> DeobfuscatorFlags = new();
 

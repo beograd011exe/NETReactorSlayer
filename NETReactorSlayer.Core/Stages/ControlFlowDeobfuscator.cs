@@ -1,4 +1,4 @@
-﻿/*
+/*
     Copyright (C) 2021 CodeStrikers.org
     This file is part of NETReactorSlayer.
     NETReactorSlayer is free software: you can redistribute it and/or modify
@@ -42,9 +42,21 @@ namespace NETReactorSlayer.Core.Stages
 
             // Fixed12 passes (made conservative in ConstantPropagation): opaque constant calls,
             // single-assignment int locals and state variables, then fold the branches they decide.
+            // NET Reactor 6.x keeps its dispatcher state behind a stack address, which every plain state pass
+            // skips; normalise those locals first so de4dot's switch deobfuscator can see them at all.
+            long normalized = 0;
+            var methods = Context.Module.GetTypes().SelectMany(type =>
+                (from x in type.Methods where x.HasBody && x.Body.HasInstructions select x).ToArray()).ToArray();
+            foreach (var method in methods)
+                try
+                {
+                    normalized += AddressStateNormalizer.Normalize(method);
+                }
+                catch { }
+
             long folded = 0;
-            foreach (var method in Context.Module.GetTypes().SelectMany(type =>
-                         (from x in type.Methods where x.HasBody && x.Body.HasInstructions select x).ToArray()))
+            long cflowRounds = 0;
+            foreach (var method in methods)
                 try
                 {
                     // Iterate to a fixpoint: folding a state load to a constant lets de4dot delete the dead
@@ -57,7 +69,7 @@ namespace NETReactorSlayer.Core.Stages
                                       ConstantPropagation.InlineStateLocals(method);
                         ConstantPropagation.FoldKnownStateJumps(method);
                         var before = method.Body.Instructions.Count;
-                        SimpleDeobfuscator.DeobfuscateBlocks(method);
+                        cflowRounds += SimpleDeobfuscator.DeobfuscateCflowLoop(method);
                         folded += changed;
                         // Stop when nothing was folded and de4dot removed no instructions this round.
                         if (changed == 0 && method.Body.Instructions.Count == before)
@@ -66,12 +78,15 @@ namespace NETReactorSlayer.Core.Stages
                 }
                 catch { }
 
+            if (normalized > 0)
+                Context.Logger.Info(normalized + " Address-taken state locals normalised.");
+
             if (folded > 0)
                 Context.Logger.Info(folded + " Constant locals/calls propagated.");
 
             if (count > 0)
                 Context.Logger.Info(count + " Equations resolved.");
-            else
+            else if (normalized == 0 && cflowRounds == 0)
                 Context.Logger.Warn(
                     "Couldn't find any equation to resolve.");
         }

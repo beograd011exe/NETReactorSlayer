@@ -1,4 +1,4 @@
-﻿/*
+/*
     Copyright (C) 2021 CodeStrikers.org
     This file is part of NETReactorSlayer.
     NETReactorSlayer is free software: you can redistribute it and/or modify
@@ -13,6 +13,7 @@
     along with NETReactorSlayer.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+using System.Collections.Generic;
 using System.Linq;
 using de4dot.blocks;
 using dnlib.DotNet;
@@ -29,7 +30,7 @@ namespace NETReactorSlayer.Core.Stages
             bool antiTamper = false,
                 antiDebugger = false;
             foreach (var method in Context.Module.GetTypes()
-                         .SelectMany(type => type.Methods.Where(x => x.HasBody && x.Body.HasInstructions)))
+                         .SelectMany(type => type.Methods.Where(x => x.HasBody && x.Body.HasInstructions)).ToList())
             {
                 if (RemoveAntiTamper(method))
                     antiTamper = true;
@@ -46,6 +47,15 @@ namespace NETReactorSlayer.Core.Stages
                 Context.Logger.Warn("Couldn't find anti debugger method.");
         }
 
+        /// <summary>
+        /// NET Reactor 6.x splits its anti-manipulation runtime over several parameterless static void entry
+        /// points that all live in one type: the licence/tamper *check* (the one carrying the "is tampered"
+        /// message) and the native-code *loader* that decrypts and overwrites method bodies.
+        /// Blanking only the check is not enough: the loader records absolute RVA/token pairs of the original
+        /// file, so running it against a patched assembly writes those bodies to the wrong addresses and the
+        /// CLR rejects the result (BadImageFormatException "Bad IL range") during the module initializer.
+        /// Every such entry point is therefore neutralised together with the check.
+        /// </summary>
         private bool RemoveAntiTamper(MethodDef method)
         {
             if (!method.IsStatic)
@@ -53,12 +63,55 @@ namespace NETReactorSlayer.Core.Stages
             if (!DotNetUtils.GetCodeStrings(method).Any(x => x.Contains("is tampered")))
                 return false;
 
-            var ins = Instruction.Create(OpCodes.Ret);
-            var cli = new CilBody();
-            cli.Instructions.Add(ins);
-            method.Body = cli;
+            Blank(method);
             Context.Logger.Info("Anti tamper removed.");
+
+            if (method.DeclaringType is { } runtimeType)
+            {
+                // Only the entry points a type initializer drives are neutralised. The same runtime type also
+                // holds ordinary helpers that live code calls on hot paths; blanking those would silently
+                // change behaviour, so they are left alone.
+                var initializerCallees = CollectStaticConstructorCallees();
+                var initializers = runtimeType.Methods
+                    .Where(x => x != method && x.HasBody && x.IsStatic && x.MethodSig is { } sig &&
+                                sig.Params.Count == 0 && sig.RetType.ElementType == ElementType.Void &&
+                                !x.IsStaticConstructor && initializerCallees.Contains(x))
+                    .ToList();
+                foreach (var initializer in initializers)
+                {
+                    Blank(initializer);
+                    Cleaner.AddCallToBeRemoved(initializer);
+                }
+
+                if (initializers.Count > 0)
+                    Context.Logger.Info(
+                        $"{initializers.Count} Native-code initializer(s) neutralised in {runtimeType.Name}.");
+            }
+
             return true;
+        }
+
+        private HashSet<MethodDef> CollectStaticConstructorCallees()
+        {
+            var callees = new HashSet<MethodDef>();
+            foreach (var type in Context.Module.GetTypes())
+            {
+                var cctor = type.FindStaticConstructor();
+                if (cctor?.HasBody != true || !cctor.Body.HasInstructions)
+                    continue;
+                foreach (var instr in cctor.Body.Instructions)
+                    if (instr.OpCode.Code == Code.Call && instr.Operand is MethodDef callee && callee.IsStatic)
+                        callees.Add(callee);
+            }
+
+            return callees;
+        }
+
+        private static void Blank(MethodDef method)
+        {
+            var body = new CilBody();
+            body.Instructions.Add(Instruction.Create(OpCodes.Ret));
+            method.Body = body;
         }
 
         private bool RemoveAntiDebugger(MethodDef method)
@@ -68,10 +121,7 @@ namespace NETReactorSlayer.Core.Stages
             if (!DotNetUtils.GetCodeStrings(method).Any(x => x.Contains("Debugger Detected")))
                 return false;
 
-            var ins = Instruction.Create(OpCodes.Ret);
-            var cli = new CilBody();
-            cli.Instructions.Add(ins);
-            method.Body = cli;
+            Blank(method);
             Context.Logger.Info("Anti debugger removed.");
             return true;
         }

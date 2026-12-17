@@ -1,4 +1,4 @@
-﻿/*
+/*
     Copyright (C) 2021 CodeStrikers.org
     This file is part of NETReactorSlayer.
     NETReactorSlayer is free software: you can redistribute it and/or modify
@@ -28,6 +28,8 @@ namespace NETReactorSlayer.De4dot
             _allMethods = new List<MethodDef>();
 
             AddAllMethods();
+            AddDelegateTargets();
+            AddAddressTakenMembers();
             AddAllFields();
             DeobfuscateLoop();
         }
@@ -116,6 +118,51 @@ namespace NETReactorSlayer.De4dot
         {
             foreach (var type in _module.GetTypes())
                 AddMethods(type.Methods);
+        }
+
+        /// <summary>
+        /// Fields and parameters whose address is taken (ldflda/ldsflda/ldarga) must keep their declared type:
+        /// the address can be aliased as a byref of the declared type anywhere, so narrowing `object` to
+        /// `string` here leaves e.g. "stloc into a System.Object&amp; local from a string&amp;" behind, which the
+        /// CLR rejects (ILVerify StackUnexpected "expected address of 'object'").
+        /// </summary>
+        private void AddAddressTakenMembers()
+        {
+            foreach (var method in _allMethods.Where(x => x.HasBody && x.Body.HasInstructions))
+            foreach (var instr in method.Body.Instructions)
+            {
+                switch (instr.OpCode.Code)
+                {
+                    case Code.Ldflda:
+                    case Code.Ldsflda:
+                        if (instr.Operand is IField field)
+                            _addressTakenFields.Add(field);
+                        break;
+
+                    case Code.Ldarga:
+                    case Code.Ldarga_S:
+                        if (GetParameter(method.Parameters, instr) is { } parameter)
+                            _addressTakenParameters.Add(parameter);
+                        break;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Methods that are handed to a delegate constructor through ldftn/ldvirtftn bind once, against the
+        /// delegate type's Invoke signature. Retyping their parameters here would leave that pair mismatched
+        /// (the CLR then fails to bind the delegate), so their signatures are left exactly as written.
+        /// </summary>
+        private void AddDelegateTargets()
+        {
+            foreach (var method in _allMethods.Where(x => x.HasBody && x.Body.HasInstructions))
+            foreach (var instr in method.Body.Instructions)
+            {
+                if (instr.OpCode.Code is not (Code.Ldftn or Code.Ldvirtftn))
+                    continue;
+                if (instr.Operand is MethodDef target)
+                    _delegateTargets.Add(target);
+            }
         }
 
         private void AddAllFields()
@@ -261,7 +308,8 @@ namespace NETReactorSlayer.De4dot
 
             var modified = false;
             var removeThese = new List<FieldDef>();
-            foreach (var info in _fieldWrites.Values.Where(info => info.UpdateNewType(_module)))
+            foreach (var info in _fieldWrites.Values.Where(info => !_addressTakenFields.Contains(info.Arg))
+                         .Where(info => info.UpdateNewType(_module)))
             {
                 removeThese.Add(info.Arg);
                 info.Arg.FieldSig.Type = info.NewType;
@@ -278,10 +326,13 @@ namespace NETReactorSlayer.De4dot
             if (!method.IsStatic || method.Body == null)
                 return;
 
-            var fixReturnType = IsUnknownType(method.MethodSig.GetRetType());
-
             _argInfos.Clear();
+            if (_delegateTargets.Contains(method))
+                return;
+
+            var fixReturnType = IsUnknownType(method.MethodSig.GetRetType());
             foreach (var arg in method.Parameters.Where(arg => !arg.IsHiddenThisParameter)
+                         .Where(arg => !_addressTakenParameters.Contains(arg))
                          .Where(IsUnknownType))
                 _argInfos[arg] = new TypeInfo<Parameter>(arg);
             if (_argInfos.Count == 0 && !fixReturnType)
@@ -518,6 +569,12 @@ namespace NETReactorSlayer.De4dot
 
         private readonly Dictionary<IField, TypeInfo<FieldDef>> _fieldWrites =
             new(FieldEqualityComparer.CompareDeclaringTypes);
+
+        private readonly HashSet<MethodDef> _delegateTargets = new();
+
+        private readonly HashSet<IField> _addressTakenFields = new(FieldEqualityComparer.CompareDeclaringTypes);
+
+        private readonly HashSet<Parameter> _addressTakenParameters = new();
 
         private readonly ModuleDef _module;
         private readonly Dictionary<int, UpdatedMethod> _updatedMethods = new();

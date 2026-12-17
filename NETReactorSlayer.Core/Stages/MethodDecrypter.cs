@@ -1,4 +1,4 @@
-﻿/*
+/*
     Copyright (C) 2021 CodeStrikers.org
     This file is part of NETReactorSlayer.
     NETReactorSlayer is free software: you can redistribute it and/or modify
@@ -40,13 +40,12 @@ namespace NETReactorSlayer.Core.Stages
                     return;
                 }
 
-                Context.Info.NecroBit = true;
-
                 var bytes = _encryptedResource.Decrypt();
 
                 if (!RestoreMethodsBody(bytes))
                     throw new InvalidOperationException();
 
+                Context.Info.NecroBit = true;
                 Cleaner.AddResourceToBeRemoved(_encryptedResource.EmbeddedResource);
                 Cleaner.AddCallToBeRemoved(_encryptedResource.DecrypterMethod);
                 // Used to print the module's total method count here, which proved nothing.
@@ -57,7 +56,16 @@ namespace NETReactorSlayer.Core.Stages
             }
             catch (Exception ex)
             {
-                Context.Logger.Error($"An unexpected error occurred during decrypting methods. {ex.Message}.");
+                // A "decrypter" can be matched on a build that does not encrypt method bodies at all (NE's
+                // Demo edition, or a newer body-table layout). That is not an error: nothing was modified,
+                // because the module is only reloaded once every body has been parsed.
+                if (ex is DataReaderException or InvalidOperationException)
+                    Context.Logger.Warn(
+                        "No method-body table found: this build does not look method-encrypted " +
+                        "(or the layout is not supported yet). Methods were left untouched.");
+                else
+                    Context.Logger.Error(
+                        $"An unexpected error occurred during decrypting methods ({ex.GetType().Name}): {ex.Message}.");
             }
 
             _encryptedResource?.Dispose();
