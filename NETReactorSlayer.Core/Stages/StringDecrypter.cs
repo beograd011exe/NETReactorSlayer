@@ -260,33 +260,55 @@ namespace NETReactorSlayer.Core.Stages
                          .ToArray()))
             {
                 SimpleDeobfuscator.DeobfuscateBlocks(method);
-                for (var i = 0; i + 1 < method.Body.Instructions.Count; i++)
+
+                // NET Reactor 7.x computes each string key from the previous decrypted string's Length, so a
+                // call site only reveals a constant key after the one before it is inlined. Iterate per method:
+                // fold arithmetic (which turns a freshly inlined "ldstr S" plus its get_Length into a constant),
+                // propagate the key locals, inline every call whose key is now constant, and repeat until a pass
+                // adds nothing.
+                var failedSites = new HashSet<Instruction>();
+                bool progressed;
+                do
                 {
-                    if (!method.Body.Instructions[i].IsLdcI4() ||
-                        !method.Body.Instructions[i + 1].OpCode.Equals(OpCodes.Call) ||
-                        method.Body.Instructions[i + 1].Operand is not IMethod calledMethod)
-                        continue;
+                    // Keep iterating while ANY pass changes something, not only when a string is inlined: a
+                    // get_Length fold and a copy-propagation often have to happen in one round before the next
+                    // string's key becomes constant in the following round.
+                    progressed = ConstantPropagation.NeutralizeFlatteningBase(method) > 0;
+                    progressed |= ConstantPropagation.PropagateLocalCopies(method) > 0;
+                    progressed |= ArithmeticFolder.Fold(method) > 0;
+                    progressed |= ConstantPropagation.InlineSingleAssignedInts(method) > 0;
+                    progressed |= ConstantPropagation.InlineStateLocals(method) > 0;
 
-                    var methodDef = calledMethod.ResolveMethodDef();
-                    if (methodDef is not { HasReturnType: true } || !methodDef.HasParams() ||
-                        methodDef.Parameters.Count != 1 ||
-                        methodDef.Parameters[0].Type.FullName != "System.Int32" ||
-                        !IsDecrypterMethod(methodDef))
-                        continue;
-
-                    string decrypt;
-                    try { decrypt = Decrypt(method.Body.Instructions[i].GetLdcI4Value()); }
-                    catch
+                    for (var i = 0; i + 1 < method.Body.Instructions.Count; i++)
                     {
-                        _failures++;
-                        continue;
-                    }
+                        if (!method.Body.Instructions[i].IsLdcI4() ||
+                            !method.Body.Instructions[i + 1].OpCode.Equals(OpCodes.Call) ||
+                            method.Body.Instructions[i + 1].Operand is not IMethod calledMethod)
+                            continue;
 
-                    method.Body.Instructions[i].OpCode = OpCodes.Nop;
-                    method.Body.Instructions[i + 1].OpCode = OpCodes.Ldstr;
-                    method.Body.Instructions[i + 1].Operand = decrypt;
-                    count++;
-                }
+                        var methodDef = calledMethod.ResolveMethodDef();
+                        if (methodDef is not { HasReturnType: true } || !methodDef.HasParams() ||
+                            methodDef.Parameters.Count != 1 ||
+                            methodDef.Parameters[0].Type.FullName != "System.Int32" ||
+                            !IsDecrypterMethod(methodDef))
+                            continue;
+
+                        string decrypt;
+                        try { decrypt = Decrypt(method.Body.Instructions[i].GetLdcI4Value()); }
+                        catch
+                        {
+                            if (failedSites.Add(method.Body.Instructions[i + 1]))
+                                _failures++;
+                            continue;
+                        }
+
+                        method.Body.Instructions[i].OpCode = OpCodes.Nop;
+                        method.Body.Instructions[i + 1].OpCode = OpCodes.Ldstr;
+                        method.Body.Instructions[i + 1].Operand = decrypt;
+                        count++;
+                        progressed = true;
+                    }
+                } while (progressed);
 
                 SimpleDeobfuscator.DeobfuscateBlocks(method);
             }
@@ -305,14 +327,33 @@ namespace NETReactorSlayer.Core.Stages
             Exception firstFailure = null;
             var decrypterMethods = new HashSet<MethodDef>();
             EmbeddedResource encryptedResource = null;
+            var failedSites = new HashSet<Instruction>();
+            var methods = Context.Module.GetTypes()
+                .SelectMany(type => (from x in type.Methods where x.HasBody && x.Body.HasInstructions select x))
+                .ToArray();
 
             StacktracePatcher.Patch();
             try
             {
-                foreach (var type in Context.Module.GetTypes())
-                foreach (var method in (from x in type.Methods where x.HasBody && x.Body.HasInstructions select x)
-                         .ToArray())
-                    for (var i = 0; i < method.Body.Instructions.Count; i++)
+                // NET Reactor 7.x computes each string key from the previous decrypted string's Length and buries
+                // it under arithmetic, so the call argument is not a bare ldc.i4. Fold the keys to constants,
+                // inline every call whose argument is now constant, and repeat: inlining one string reveals the
+                // length that unlocks the next key. (6.x call sites fold on the first round, matching the old pass.)
+                bool progressed;
+                do
+                {
+                    progressed = false;
+                    foreach (var method in methods)
+                    {
+                        progressed |= ConstantPropagation.NeutralizeFlatteningBase(method) > 0;
+                        progressed |= ConstantPropagation.PropagateLocalCopies(method) > 0;
+                        progressed |= ArithmeticFolder.Fold(method) > 0;
+                        progressed |= ConstantPropagation.InlineSingleAssignedInts(method) > 0;
+                        progressed |= ConstantPropagation.InlineStateLocals(method) > 0;
+                    }
+
+                foreach (var method in methods)
+                    for (var i = 0; i + 1 < method.Body.Instructions.Count; i++)
                         try
                         {
                             if (!method.Body.Instructions[i].IsLdcI4() ||
@@ -328,7 +369,7 @@ namespace NETReactorSlayer.Core.Stages
 
                             if (methodDef.ReturnType.FullName != "System.String" &&
                                 !(methodDef.DeclaringType != null &&
-                                  methodDef.DeclaringType == type &&
+                                  methodDef.DeclaringType == method.DeclaringType &&
                                   methodDef.ReturnType.FullName == "System.Object"))
                                 continue;
 
@@ -358,14 +399,21 @@ namespace NETReactorSlayer.Core.Stages
                             }
                             catch (Exception ex)
                             {
-                                failures++;
-                                firstFailure ??= ex is TargetInvocationException { InnerException: { } inner } ? inner : ex;
+                                if (failedSites.Add(method.Body.Instructions[i + 1]))
+                                {
+                                    failures++;
+                                    firstFailure ??= ex is TargetInvocationException { InnerException: { } inner }
+                                        ? inner
+                                        : ex;
+                                }
+
                                 continue;
                             }
 
                             if (result is not string operand)
                             {
-                                failures++;
+                                if (failedSites.Add(method.Body.Instructions[i + 1]))
+                                    failures++;
                                 continue;
                             }
 
@@ -377,8 +425,10 @@ namespace NETReactorSlayer.Core.Stages
                             method.Body.Instructions[i + 1].OpCode = OpCodes.Ldstr;
                             method.Body.Instructions[i + 1].Operand = operand;
                             count += 1L;
+                            progressed = true;
                         }
                         catch { }
+                } while (progressed);
             }
             finally { StacktracePatcher.Unpatch(); }
 

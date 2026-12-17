@@ -115,8 +115,29 @@ namespace NETReactorSlayer.Core.Stages
                 }
                 catch { }
 
+            // A kept decrypter still loads its resource by name (GetManifestResourceStream("...")); deleting it
+            // turns a partly decrypted but working binary into one that throws at the first remaining call.
+            var liveNames = new HashSet<string>(Context.Module.GetTypes().SelectMany(x => x.Methods)
+                .Where(x => x.HasBody && x.Body.HasInstructions)
+                .SelectMany(x => x.Body.Instructions)
+                .Where(x => x.OpCode.Code == Code.Ldstr && x.Operand is string)
+                .Select(x => (string)x.Operand));
+            var keptResources = 0;
             foreach (var rsrc in ResourcesToRemove)
-                try { Context.Module.Resources.Remove(Context.Module.Resources.Find(rsrc.Name)); } catch { }
+                try
+                {
+                    if (liveNames.Contains(rsrc.Name.String))
+                    {
+                        keptResources++;
+                        continue;
+                    }
+
+                    Context.Module.Resources.Remove(Context.Module.Resources.Find(rsrc.Name));
+                }
+                catch { }
+
+            if (keptResources > 0)
+                Context.Logger.Warn($"Kept {keptResources} obfuscator resource(s) still loaded by remaining code.");
         }
 
         // Never delete a method/type that surviving code still calls: e.g. a string decrypter whose call

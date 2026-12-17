@@ -64,7 +64,13 @@ namespace NETReactorSlayer.Core.Stages
                     // needs several rounds; one pass only peels the outer layer. Capped so a stuck method can't spin.
                     for (var round = 0; round < 16; round++)
                     {
-                        var changed = ConstantPropagation.InlineConstantCalls(method) +
+                        // NET Reactor 7.x seeds the dispatcher state from an argument-based opaque predicate and
+                        // masks it with per-block arithmetic; fold that first so the state becomes constant and the
+                        // inline passes below can see it.
+                        var changed = ConstantPropagation.NeutralizeFlatteningBase(method) +
+                                      ArithmeticFolder.Fold(method) +
+                                      ConstantPropagation.PropagateLocalCopies(method) +
+                                      ConstantPropagation.InlineConstantCalls(method) +
                                       ConstantPropagation.InlineSingleAssignedInts(method) +
                                       ConstantPropagation.InlineStateLocals(method);
                         ConstantPropagation.FoldKnownStateJumps(method);

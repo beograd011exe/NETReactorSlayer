@@ -231,6 +231,148 @@ namespace NETReactorSlayer.Core.Helper
             }
         }
 
+        /// <summary>
+        /// Block-local copy propagation for <c>ldc.i4</c> and <c>ldstr</c> values. After a store of a constant into
+        /// a local, every load of that local up to the next store, branch or branch target is replaced with the
+        /// constant. This lets NET Reactor 7.x's reused <c>string</c> slot resolve: once a decrypted
+        /// <c>ldstr S</c> is stored, the following <c>ldloc ; callvirt get_Length</c> can fold to a constant, which
+        /// is the key for the next string in the chain. Reset at every basic-block boundary, so it is sound
+        /// without a full dataflow; address-taken locals are never touched.
+        /// </summary>
+        public static int PropagateLocalCopies(MethodDef method)
+        {
+            var body = method.Body;
+            var instrs = body.Instructions;
+            if (instrs.Count == 0)
+                return 0;
+
+            var addressTaken = new HashSet<Local>(instrs
+                .Where(x => x.OpCode.Code is Code.Ldloca or Code.Ldloca_S)
+                .Select(x => x.GetLocal(body.Variables)).Where(x => x != null));
+            var targets = new HashSet<Instruction>(instrs.SelectMany(x => x.Operand switch
+            {
+                Instruction t => new[] { t },
+                Instruction[] ts => ts,
+                _ => System.Array.Empty<Instruction>()
+            }).Concat(body.ExceptionHandlers.SelectMany(eh =>
+                new[] { eh.TryStart, eh.TryEnd, eh.HandlerStart, eh.HandlerEnd, eh.FilterStart }).Where(x => x != null)));
+
+            var known = new Dictionary<Local, Instruction>();
+            var count = 0;
+            for (var i = 0; i < instrs.Count; i++)
+            {
+                var instr = instrs[i];
+                if (targets.Contains(instr))
+                    known.Clear();
+
+                if (instr.IsLdloc() && instr.GetLocal(body.Variables) is { } loadLocal &&
+                    known.TryGetValue(loadLocal, out var value))
+                {
+                    instr.OpCode = value.OpCode;
+                    instr.Operand = value.Operand;
+                    count++;
+                }
+                else if (instr.IsStloc() && instr.GetLocal(body.Variables) is { } storeLocal)
+                {
+                    if (!addressTaken.Contains(storeLocal) && i > 0 &&
+                        (instrs[i - 1].IsLdcI4() || instrs[i - 1].OpCode.Code == Code.Ldstr) &&
+                        !targets.Contains(instr))
+                        known[storeLocal] = instrs[i - 1];
+                    else
+                        known.Remove(storeLocal);
+                }
+                else if (instr.OpCode.FlowControl is FlowControl.Branch or FlowControl.Cond_Branch or
+                         FlowControl.Return or FlowControl.Throw)
+                {
+                    known.Clear();
+                }
+            }
+
+            return count;
+        }
+
+        /// <summary>
+        /// NET Reactor 7.x masks its dispatcher state with an invariant <c>base * C</c> term that cancels in the
+        /// switch selector (<c>state = base*C + K</c>; <c>switch((state - base*C) ^ K2)</c>), where the base local
+        /// is seeded from a genuinely unknown value (an argument null-check). Because the base only ever appears
+        /// as <c>base * constant</c> and that term cancels, its actual value cannot affect which case runs, so it
+        /// is replaced with 0. After that the masks fold away (via the <c>x op 0 = x</c> identities in
+        /// <see cref="ArithmeticFolder"/>) and the state becomes constant, which de4dot's switch pass can unflatten.
+        /// <para>Guards keep it sound: only in a method that actually has a switch, only a local whose every load
+        /// is immediately <c>ldc.i4 C ; mul</c>, and only when it is used that way at least three times (a real
+        /// dispatcher reuses the mask in every block); ordinary arithmetic such as <c>i * b</c> never matches.</para>
+        /// </summary>
+        public static int NeutralizeFlatteningBase(MethodDef method)
+        {
+            var body = method.Body;
+            var instrs = body.Instructions;
+            if (!instrs.Any(x => x.OpCode.Code == Code.Switch))
+                return 0;
+
+            var addressTaken = new HashSet<Local>(instrs
+                .Where(x => x.OpCode.Code is Code.Ldloca or Code.Ldloca_S)
+                .Select(x => x.GetLocal(body.Variables)).Where(x => x != null));
+
+            var maskUses = new Dictionary<Local, int>();
+            var maskConst = new Dictionary<Local, int>();
+            var stores = new Dictionary<Local, int>();
+            var disqualified = new HashSet<Local>();
+            for (var i = 0; i < instrs.Count; i++)
+            {
+                if (instrs[i].IsStloc() && instrs[i].GetLocal(body.Variables) is { } stored)
+                {
+                    stores[stored] = stores.TryGetValue(stored, out var s) ? s + 1 : 1;
+                    continue;
+                }
+
+                if (!instrs[i].IsLdloc() || instrs[i].GetLocal(body.Variables) is not { } local)
+                    continue;
+                if (local.Type.ElementType is not (ElementType.I4 or ElementType.U4) || addressTaken.Contains(local))
+                {
+                    disqualified.Add(local);
+                    continue;
+                }
+
+                // Every load must be "local * C" with the SAME constant C: that uniform mask is what cancels in
+                // the dispatcher selector. A real "value * K" local (a string length feeding a key) is multiplied
+                // by a DIFFERENT constant at each site, so it is disqualified here and never set to 0.
+                if (i + 2 < instrs.Count && instrs[i + 1].IsLdcI4() && instrs[i + 2].OpCode.Code == Code.Mul)
+                {
+                    var c = instrs[i + 1].GetLdcI4Value();
+                    if (maskConst.TryGetValue(local, out var existing) && existing != c)
+                        disqualified.Add(local);
+                    else
+                    {
+                        maskConst[local] = c;
+                        maskUses[local] = maskUses.TryGetValue(local, out var n) ? n + 1 : 1;
+                    }
+                }
+                else
+                {
+                    disqualified.Add(local);
+                }
+            }
+
+            // Single assignment (the seed) plus a uniform multiplier used in at least three places (the seed, a
+            // state assignment and the selector, at minimum) is the signature of NET Reactor's cancelling mask.
+            var bases = maskUses.Where(x => x.Value >= 3 && !disqualified.Contains(x.Key) &&
+                                            stores.TryGetValue(x.Key, out var s) && s == 1)
+                .Select(x => x.Key).ToHashSet();
+            if (bases.Count == 0)
+                return 0;
+
+            var count = 0;
+            foreach (var instr in instrs)
+                if (instr.IsLdloc() && instr.GetLocal(body.Variables) is { } local && bases.Contains(local))
+                {
+                    instr.OpCode = OpCodes.Ldc_I4;
+                    instr.Operand = 0;
+                    count++;
+                }
+
+            return count;
+        }
+
         private static bool EndsUnconditionally(Instruction instr) =>
             instr.OpCode.FlowControl is FlowControl.Branch or FlowControl.Return or FlowControl.Throw;
 
