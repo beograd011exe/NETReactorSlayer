@@ -537,18 +537,27 @@ namespace NETReactorSlayer.Core.Stages
                         // header field, so methods with locals come back intact.
                         if (!methodRvaToIndex.TryGetValue(rva, out methodIndex))
                             continue;
+                        var token = (uint)(0x06000001 + methodIndex);
+                        var body = data;
                         // NET Reactor stores these with the "more sections" flag set but drops the exception-handler
-                        // table, so a method with try/catch/finally cannot be rebuilt from this resource alone.
-                        // Leave it as its stub (the assembly still runs) rather than emit an invalid body, and report it.
-                        if ((data.Length >= 12 && (BitConverter.ToUInt16(data, 0) & 0x08) != 0 &&
-                             12 + BitConverter.ToInt32(data, 4) >= data.Length))
+                        // table, so a method with try/catch/finally cannot be rebuilt from this resource alone. Its
+                        // handler table is only assembled in memory by NE's loader, so recover it dynamically
+                        // (unless --static-only); failing that, keep the stub and report the method.
+                        if (data.Length >= 12 && (BitConverter.ToUInt16(data, 0) & 0x08) != 0 &&
+                            12 + BitConverter.ToInt32(data, 4) >= data.Length)
                         {
-                            unrestored.Add((uint)(0x06000001 + methodIndex));
-                            continue;
+                            var recovered = Context.Options.StaticOnly ? null : TryRecoverEhBody(token);
+                            if (recovered == null)
+                            {
+                                unrestored.Add(token);
+                                continue;
+                            }
+
+                            body = recovered;
                         }
 
-                        Context.PeImage.ReadMethodTableRowTo(dumpedMethod, MDToken.ToRID((uint)(0x06000001 + methodIndex)));
-                        var bodyReader = ByteArrayDataReaderFactory.CreateReader(data);
+                        Context.PeImage.ReadMethodTableRowTo(dumpedMethod, MDToken.ToRID(token));
+                        var bodyReader = ByteArrayDataReaderFactory.CreateReader(body);
                         var header = MethodBodyParser.ParseMethodBody(ref bodyReader, out dumpedMethod.code,
                             out dumpedMethod.extraSections);
                         Context.PeImage.UpdateMethodHeaderInfo(dumpedMethod, header);
@@ -588,8 +597,9 @@ namespace NETReactorSlayer.Core.Stages
 
                 if (unrestored.Count > 0)
                     Context.Logger.Warn(
-                        $"{unrestored.Count} method(s) with exception handlers kept their stub (NecroBit dropped the " +
-                        "handler table): " + string.Join(", ", unrestored.Take(20).Select(x => $"0x{x:X8}")));
+                        $"{unrestored.Count} method(s) with exception handlers kept their stub (handler table not " +
+                        "recoverable" + (Context.Options.StaticOnly ? "; --static-only disables dynamic recovery" : "") +
+                        "): " + string.Join(", ", unrestored.Take(20).Select(x => $"0x{x:X8}")));
 
                 using (Context.Module)
                     Context.Module = Context.AssemblyModule.Reload(
@@ -608,6 +618,126 @@ namespace NETReactorSlayer.Core.Stages
             var result = new byte[length];
             Array.Copy(source, start, result, 0, length);
             return result;
+        }
+
+        private bool _loaderRan;
+        private bool _loaderFailed;
+
+        // NET Reactor only assembles an exception-handler method's handler table in memory, at load time, so it is
+        // not in the static resource. Running the protected module's initializer lets NE's loader build it, after
+        // which reflection can read the method's real IL, locals and EH clauses. This re-serializes them into a
+        // complete fat method body (header + IL + fat EH section) the restorer can rebuild. Best-effort: any
+        // failure returns null and the method keeps its stub. Not used under --static-only.
+        private byte[] TryRecoverEhBody(uint token)
+        {
+            if (_loaderFailed || Context.Assembly == null)
+                return null;
+            try
+            {
+                var module = Context.Assembly.ManifestModule;
+                if (!_loaderRan)
+                {
+                    System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(module.ModuleHandle);
+                    _loaderRan = true;
+                }
+
+                var body = module.ResolveMethod((int)token)?.GetMethodBody();
+                var il = body?.GetILAsByteArray();
+                if (il == null)
+                    return null;
+
+                var eh = new List<byte>();
+                var clauses = body.ExceptionHandlingClauses;
+                if (clauses.Count > 0)
+                {
+                    var dataSize = 4 + 24 * clauses.Count;
+                    eh.Add(0x41); // fat EH section (CorILMethod_Sect_EHTable | CorILMethod_Sect_FatFormat)
+                    eh.Add((byte)dataSize);
+                    eh.Add((byte)(dataSize >> 8));
+                    eh.Add((byte)(dataSize >> 16));
+                    foreach (var c in clauses)
+                    {
+                        var flags = c.Flags switch
+                        {
+                            System.Reflection.ExceptionHandlingClauseOptions.Filter => 1u,
+                            System.Reflection.ExceptionHandlingClauseOptions.Finally => 2u,
+                            System.Reflection.ExceptionHandlingClauseOptions.Fault => 4u,
+                            _ => 0u
+                        };
+                        uint extra;
+                        if (c.Flags == System.Reflection.ExceptionHandlingClauseOptions.Clause)
+                        {
+                            // c.CatchType.MetadataToken is the type's token in ITS module (mscorlib), not in this
+                            // one. Resolve the catch type to a token valid here, or the clause is unverifiable.
+                            var catchTok = ResolveTypeTokenInModule(c.CatchType);
+                            if (catchTok == 0)
+                                return null;
+                            extra = catchTok;
+                        }
+                        else
+                        {
+                            extra = c.Flags == System.Reflection.ExceptionHandlingClauseOptions.Filter
+                                ? (uint)c.FilterOffset
+                                : 0u;
+                        }
+                        AddU32(eh, flags);
+                        AddU32(eh, (uint)c.TryOffset);
+                        AddU32(eh, (uint)c.TryLength);
+                        AddU32(eh, (uint)c.HandlerOffset);
+                        AddU32(eh, (uint)c.HandlerLength);
+                        AddU32(eh, extra);
+                    }
+                }
+
+                var result = new List<byte>();
+                var headerFlags = 0x3 | (body.InitLocals ? 0x10 : 0) | (clauses.Count > 0 ? 0x8 : 0);
+                var flagsSize = (ushort)(headerFlags | (3 << 12)); // 3-dword fat header
+                result.Add((byte)flagsSize);
+                result.Add((byte)(flagsSize >> 8));
+                result.Add((byte)body.MaxStackSize);
+                result.Add((byte)(body.MaxStackSize >> 8));
+                AddU32(result, (uint)il.Length);
+                AddU32(result, (uint)body.LocalSignatureMetadataToken);
+                result.AddRange(il);
+                if (eh.Count > 0)
+                {
+                    while (result.Count % 4 != 0)
+                        result.Add(0);
+                    result.AddRange(eh);
+                }
+
+                return result.ToArray();
+            }
+            catch
+            {
+                _loaderFailed = true; // if the loader cannot run (anti-tamper, platform), do not retry per method
+                return null;
+            }
+        }
+
+        // Finds the token, valid in the module being deobfuscated, for a catch type recovered at run time.
+        // Reload rebuilds from the original bytes, so only a ref that already exists there can be used; a catch
+        // type the module never referenced returns 0 and the method keeps its stub.
+        private uint ResolveTypeTokenInModule(Type type)
+        {
+            if (type == null)
+                return 0;
+            var fullName = type.FullName;
+            foreach (var typeRef in Context.Module.GetTypeRefs())
+                if (typeRef.FullName == fullName)
+                    return typeRef.MDToken.Raw;
+            foreach (var typeDef in Context.Module.GetTypes())
+                if (typeDef.FullName == fullName)
+                    return typeDef.MDToken.Raw;
+            return 0;
+        }
+
+        private static void AddU32(List<byte> list, uint value)
+        {
+            list.Add((byte)value);
+            list.Add((byte)(value >> 8));
+            list.Add((byte)(value >> 16));
+            list.Add((byte)(value >> 24));
         }
 
         // NET Reactor 7.x section-2 keystream (the MurmurHash3 finalizer NE embeds; constants are version-fixed).
