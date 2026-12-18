@@ -12,16 +12,17 @@ namespace NETReactorSlayer.Tests
         /// Builds the NET Reactor 7.x shape: a managed wrapper that calls
         /// RSACryptoServiceProvider.VerifyHash and converts the bool to a long (true = 1).
         /// </summary>
-        private static (ModuleDef module, MethodDef wrapper, MethodDef unrelated) Build()
+        private static (ModuleDef module, MethodDef wrapper, MethodDef unrelated) Build(
+            string verifyMethod = "VerifyHash", string verifyType = "RSACryptoServiceProvider")
         {
             var module = new ModuleDefUser("t");
             var type = new TypeDefUser("Ns", "T", module.CorLibTypes.Object.TypeDefOrRef);
             module.Types.Add(type);
 
-            var rsa = new TypeRefUser(module, "System.Security.Cryptography", "RSACryptoServiceProvider",
+            var rsa = new TypeRefUser(module, "System.Security.Cryptography", verifyType,
                 module.CorLibTypes.AssemblyRef);
             var byteArray = new SZArraySig(module.CorLibTypes.Byte);
-            var verify = new MemberRefUser(module, "VerifyHash",
+            var verify = new MemberRefUser(module, verifyMethod,
                 MethodSig.CreateInstance(module.CorLibTypes.Boolean, byteArray,
                     module.CorLibTypes.String, byteArray), rsa);
 
@@ -90,6 +91,33 @@ namespace NETReactorSlayer.Tests
             AntiManipulationPatcher.NeutraliseRsaVerify(module);
 
             Assert.Equal(before, unrelated.Body.Instructions.Select(x => x.OpCode.Code).ToArray());
+        }
+
+        [Theory]
+        [InlineData("VerifyData", "RSACryptoServiceProvider")]
+        [InlineData("VerifySignature", "RSACryptoServiceProvider")]
+        [InlineData("VerifyData", "DSACryptoServiceProvider")]
+        public void OtherVerifyApisAreAlsoNeutralised(string method, string type)
+        {
+            var (module, wrapper, _) = Build(method, type);
+
+            var patched = AntiManipulationPatcher.NeutraliseRsaVerify(module);
+
+            Assert.Equal(1, patched);
+            Assert.Equal(Code.Ldc_I4_1, wrapper.Body.Instructions[0].OpCode.Code);
+            Assert.Equal(Code.Ret, wrapper.Body.Instructions[2].OpCode.Code);
+        }
+
+        [Fact]
+        public void DoesNotPatchLookalikeType()
+        {
+            var (module, wrapper, _) = Build("VerifyHash", "MyCryptoProvider");
+            var before = wrapper.Body.Instructions.Select(x => x.OpCode.Code).ToArray();
+
+            var patched = AntiManipulationPatcher.NeutraliseRsaVerify(module);
+
+            Assert.Equal(0, patched);
+            Assert.Equal(before, wrapper.Body.Instructions.Select(x => x.OpCode.Code).ToArray());
         }
     }
 }

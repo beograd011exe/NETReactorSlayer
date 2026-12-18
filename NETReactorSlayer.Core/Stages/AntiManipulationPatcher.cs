@@ -51,14 +51,15 @@ namespace NETReactorSlayer.Core.Stages
 
         /// <summary>
         /// NET Reactor 7.x with <c>virtualization_protect_other_features</c> moves its anti-tamper check into
-        /// the virtualized string decryptor: the check reads the assembly, hashes it and verifies an RSA
-        /// signature with <see cref="System.Security.Cryptography.RSACryptoServiceProvider.VerifyHash" />.
-        /// The signature is computed over the *unmodified* file, so any edit made by the slayer makes the
-        /// check throw from inside the VM (the VM bytecode itself is encrypted and checksummed, so it cannot
-        /// be patched statically). The verification is reached through a tiny managed wrapper that the VM
-        /// calls as a delegate (Class17 target); blanking that wrapper to always return 1 disables the
-        /// tamper gate without touching the VM. The wrappers are plain IL methods, so they are found by
-        /// their single call to VerifyHash and rewritten to return true.
+        /// the virtualized string decryptor: the check reads the assembly, hashes it and verifies a signature
+        /// with <see cref="System.Security.Cryptography.RSACryptoServiceProvider" /> (VerifyHash on the
+        /// 7.7.2 samples; VerifyData/VerifySignature are accepted too since they are the same gate in other
+        /// builds). The signature is computed over the *unmodified* file, so any edit made by the slayer makes
+        /// the check throw from inside the VM (the VM bytecode itself is encrypted and checksummed, so it
+        /// cannot be patched statically). The verification is reached through a tiny managed wrapper that the
+        /// VM calls as a delegate (Class17 target); rewriting that wrapper to always return 1 disables the
+        /// tamper gate without touching the VM. The wrappers are plain IL methods, so they are found by the
+        /// verify call they contain.
         /// </summary>
         private void NeutraliseRsaAntiTamper()
         {
@@ -66,6 +67,11 @@ namespace NETReactorSlayer.Core.Stages
             if (count > 0)
                 Context.Logger.Info($"{count} RSA signature check(s) neutralised.");
         }
+
+        private static readonly string[] VerifyMethodNames = { "VerifyHash", "VerifyData", "VerifySignature" };
+
+        private static readonly string[] VerifyTypeNames =
+            { "RSACryptoServiceProvider", "DSACryptoServiceProvider" };
 
         internal static int NeutraliseRsaVerify(ModuleDef module)
         {
@@ -75,8 +81,9 @@ namespace NETReactorSlayer.Core.Stages
             {
                 if (!method.Body.Instructions.Any(instr =>
                         instr.OpCode.Code is Code.Call or Code.Callvirt &&
-                        instr.Operand is IMethod callee && callee.Name == "VerifyHash" &&
-                        callee.DeclaringType is { } declaring && declaring.Name == "RSACryptoServiceProvider"))
+                        instr.Operand is IMethod callee &&
+                        VerifyMethodNames.Contains(callee.Name.String) &&
+                        callee.DeclaringType is { } declaring && VerifyTypeNames.Contains(declaring.Name.String)))
                     continue;
                 wrappers.Add(method);
             }
