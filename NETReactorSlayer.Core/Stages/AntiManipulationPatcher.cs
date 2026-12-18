@@ -45,6 +45,53 @@ namespace NETReactorSlayer.Core.Stages
                 Context.Logger.Warn("Couldn't find anti tamper method.");
             if (!antiDebugger)
                 Context.Logger.Warn("Couldn't find anti debugger method.");
+
+            NeutraliseRsaAntiTamper();
+        }
+
+        /// <summary>
+        /// NET Reactor 7.x with <c>virtualization_protect_other_features</c> moves its anti-tamper check into
+        /// the virtualized string decryptor: the check reads the assembly, hashes it and verifies an RSA
+        /// signature with <see cref="System.Security.Cryptography.RSACryptoServiceProvider.VerifyHash" />.
+        /// The signature is computed over the *unmodified* file, so any edit made by the slayer makes the
+        /// check throw from inside the VM (the VM bytecode itself is encrypted and checksummed, so it cannot
+        /// be patched statically). The verification is reached through a tiny managed wrapper that the VM
+        /// calls as a delegate (Class17 target); blanking that wrapper to always return 1 disables the
+        /// tamper gate without touching the VM. The wrappers are plain IL methods, so they are found by
+        /// their single call to VerifyHash and rewritten to return true.
+        /// </summary>
+        private void NeutraliseRsaAntiTamper()
+        {
+            var count = NeutraliseRsaVerify(Context.Module);
+            if (count > 0)
+                Context.Logger.Info($"{count} RSA signature check(s) neutralised.");
+        }
+
+        internal static int NeutraliseRsaVerify(ModuleDef module)
+        {
+            var wrappers = new List<MethodDef>();
+            foreach (var method in module.GetTypes()
+                         .SelectMany(type => type.Methods.Where(x => x.HasBody && x.Body.HasInstructions)))
+            {
+                if (!method.Body.Instructions.Any(instr =>
+                        instr.OpCode.Code is Code.Call or Code.Callvirt &&
+                        instr.Operand is IMethod callee && callee.Name == "VerifyHash" &&
+                        callee.DeclaringType is { } declaring && declaring.Name == "RSACryptoServiceProvider"))
+                    continue;
+                wrappers.Add(method);
+            }
+
+            foreach (var wrapper in wrappers)
+            {
+                var body = new CilBody { InitLocals = false, MaxStack = 8 };
+                body.Instructions.Add(Instruction.Create(OpCodes.Ldc_I4_1));
+                if (wrapper.MethodSig is { } sig && sig.RetType.ElementType == ElementType.I8)
+                    body.Instructions.Add(Instruction.Create(OpCodes.Conv_I8));
+                body.Instructions.Add(Instruction.Create(OpCodes.Ret));
+                wrapper.Body = body;
+            }
+
+            return wrappers.Count;
         }
 
         /// <summary>
