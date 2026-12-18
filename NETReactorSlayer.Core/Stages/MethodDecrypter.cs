@@ -274,6 +274,12 @@ namespace NETReactorSlayer.Core.Stages
         {
             var dumpedMethods = new DumpedMethods();
             XorEncrypt(bytes, GetXorKey(_encryptedResource.DecrypterMethod));
+
+            // NET Reactor 7.x uses a two-section body table the legacy parser below does not understand.
+            // Try it first; it only reloads after a full dry-run validates, so a non-7.x blob falls through.
+            if (TryRestoreNecroBit77(bytes))
+                return true;
+
             var isFindDnrMethod = FindDnrCompileMethod(_encryptedResource.DecrypterMethod) != null;
             var methodsDataReader = ByteArrayDataReaderFactory.CreateReader(bytes);
 
@@ -420,6 +426,200 @@ namespace NETReactorSlayer.Core.Stages
             }
 
             return true;
+        }
+
+        // NET Reactor 7.x NecroBit body table (AES+XOR-decrypted resource):
+        //   [32-byte header][int count1][count1 x (uint ilCodeRva, uint size, byte[size])]        (section 1)
+        //   [int count2 ^ Ks(0,1)][count2 x (encrypted 12-byte header, byte[bodyLen])]            (section 2)
+        // Each section-2 header decodes (seed 6) to ilCodeRva = r1^Ks(0,2) and bodyLen = r0^Ks(2,2).
+        // The runtime JIT hook keys methods by their IL-code pointer (module base + ILCode RVA), so every entry's
+        // RVA is a method's ILCode RVA = methodRVA + header size. We map that back to the method token exactly as
+        // the legacy native path does, then rebuild each body with DumpedMethodsRestorer (NE keeps the original
+        // method header, so its max-stack and local-sig are reused and only the IL code is restored).
+        // See results/necrobit_77.md.
+        private bool TryRestoreNecroBit77(byte[] bytes)
+        {
+            try
+            {
+                if (bytes == null || bytes.Length < 0x28)
+                    return false;
+
+                var pos = 0x20; // 32-byte header
+
+                uint ReadU32()
+                {
+                    var v = BitConverter.ToUInt32(bytes, pos);
+                    pos += 4;
+                    return v;
+                }
+
+                // Dry-run parse. Section 1 is a mix of IL bodies (size > 4) and 4-byte local-signature patches:
+                // a size-4 entry writes a StandAloneSig token (table 0x11) at a fat header's localVarSigTok field
+                // (methodRVA + 8), restoring the locals the stub header dropped. Section 2 is all IL bodies.
+                // FullBody entries (section 1, size > 4) carry a complete method body (header + IL + EH) at the
+                // method's RVA; IlCode entries (section 2) carry only IL at the method's ILCode RVA.
+                var entries = new List<(uint Rva, byte[] Data, bool FullBody)>();
+                var sigPatches = new Dictionary<uint, uint>(); // methodRVA -> localVarSigTok
+
+                var count1 = ReadU32();
+                if (count1 == 0 || count1 > 1 << 20)
+                    return false;
+                for (uint i = 0; i < count1; i++)
+                {
+                    if (pos + 8 > bytes.Length)
+                        return false;
+                    var rva = ReadU32();
+                    var size = ReadU32();
+                    if (size > bytes.Length || pos + size > bytes.Length)
+                        return false;
+                    if (size == 4 && rva >= 8)
+                        sigPatches[rva - 8] = BitConverter.ToUInt32(bytes, pos); // fat header localVarSigTok at rva
+                    else
+                        entries.Add((rva, Slice(bytes, pos, (int)size), true));
+                    pos += (int)size;
+                }
+
+                if (pos + 4 > bytes.Length)
+                    return false;
+                var count2 = ReadU32() ^ (uint)NecroBit77Key(0, 1);
+                if (count2 == 0 || count2 > 1 << 20)
+                    return false;
+                for (uint i = 0; i < count2; i++)
+                {
+                    if (pos + 12 > bytes.Length)
+                        return false;
+                    var r0 = ReadU32();
+                    var r1 = ReadU32();
+                    var r2 = ReadU32();
+                    _ = r2; // middle field: metadata the JIT hook uses, not needed to rebuild the IL
+                    var rva = r1 ^ (uint)NecroBit77Key(0, 2);
+                    var bodyLen = r0 ^ (uint)NecroBit77Key(2, 2);
+                    if (bodyLen > bytes.Length || pos + bodyLen > bytes.Length)
+                        return false;
+                    entries.Add((rva, Slice(bytes, pos, (int)bodyLen), false));
+                    pos += (int)bodyLen;
+                }
+
+                if (pos != bytes.Length)
+                    return false;
+
+                // Map both a method's RVA (for full-body entries) and its ILCode RVA (methodRVA adjusted past the
+                // header, for IL-only entries) to the method index, so an entry resolves to its method token.
+                var methodTable = Context.PeImage.Metadata.TablesStream.MethodTable;
+                var ilCodeToIndex = new Dictionary<uint, int>((int)methodTable.Rows);
+                var methodRvaToIndex = new Dictionary<uint, int>((int)methodTable.Rows);
+                var rowOffset = (uint)methodTable.StartOffset;
+                for (var i = 0; i < methodTable.Rows; i++)
+                {
+                    var rva = Context.PeImage.OffsetReadUInt32(rowOffset);
+                    rowOffset += methodTable.RowSize;
+                    if (rva == 0)
+                        continue;
+                    methodRvaToIndex[rva] = i;
+                    var ilRva = rva;
+                    if ((Context.PeImage.ReadByte(rva) & 3) == 2)
+                        ilRva += 1U;
+                    else
+                        ilRva += (uint)(4 * (Context.PeImage.ReadByte(rva + 1U) >> 4));
+                    ilCodeToIndex[ilRva] = i;
+                }
+
+                var dumpedMethods = new DumpedMethods();
+                var unrestored = new List<uint>();
+                foreach (var (rva, data, fullBody) in entries)
+                    try
+                    {
+                    int methodIndex;
+                    var dumpedMethod = new DumpedMethod();
+                    if (fullBody)
+                    {
+                        // A complete method body (header + IL + EH) stored at the method's RVA: parse it for every
+                        // header field, so methods with locals come back intact.
+                        if (!methodRvaToIndex.TryGetValue(rva, out methodIndex))
+                            continue;
+                        // NET Reactor stores these with the "more sections" flag set but drops the exception-handler
+                        // table, so a method with try/catch/finally cannot be rebuilt from this resource alone.
+                        // Leave it as its stub (the assembly still runs) rather than emit an invalid body, and report it.
+                        if ((data.Length >= 12 && (BitConverter.ToUInt16(data, 0) & 0x08) != 0 &&
+                             12 + BitConverter.ToInt32(data, 4) >= data.Length))
+                        {
+                            unrestored.Add((uint)(0x06000001 + methodIndex));
+                            continue;
+                        }
+
+                        Context.PeImage.ReadMethodTableRowTo(dumpedMethod, MDToken.ToRID((uint)(0x06000001 + methodIndex)));
+                        var bodyReader = ByteArrayDataReaderFactory.CreateReader(data);
+                        var header = MethodBodyParser.ParseMethodBody(ref bodyReader, out dumpedMethod.code,
+                            out dumpedMethod.extraSections);
+                        Context.PeImage.UpdateMethodHeaderInfo(dumpedMethod, header);
+                        dumpedMethod.mhLocalVarSigTok = header.LocalVarSigTok;
+                    }
+                    else
+                    {
+                        // IL code only: keep the stub's header (NE preserves max-stack) and restore the locals the
+                        // stub dropped from the section-1 signature patch.
+                        if (!ilCodeToIndex.TryGetValue(rva, out methodIndex))
+                            continue;
+                        Context.PeImage.ReadMethodTableRowTo(dumpedMethod, MDToken.ToRID((uint)(0x06000001 + methodIndex)));
+                        dumpedMethod.code = data;
+                        var codeReader = Context.PeImage.Reader;
+                        codeReader.Position = Context.PeImage.RvaToOffset(dumpedMethod.mdRVA);
+                        var mbHeader = MethodBodyParser.ParseMethodBody(ref codeReader, out _,
+                            out dumpedMethod.extraSections);
+                        Context.PeImage.UpdateMethodHeaderInfo(dumpedMethod, mbHeader);
+                        if (sigPatches.TryGetValue(dumpedMethod.mdRVA, out var sigTok))
+                            dumpedMethod.mhLocalVarSigTok = sigTok;
+                    }
+
+                    dumpedMethods.Add(dumpedMethod);
+                    _restoredBodies++;
+                    }
+                    catch
+                    {
+                        // One malformed entry must not abort the whole restore.
+                    }
+
+                // Nothing mapped: this was not the 7.x layout (or the wrong module). Leave it for the legacy parser.
+                if (dumpedMethods.Count == 0)
+                {
+                    _restoredBodies = 0;
+                    return false;
+                }
+
+                if (unrestored.Count > 0)
+                    Context.Logger.Warn(
+                        $"{unrestored.Count} method(s) with exception handlers kept their stub (NecroBit dropped the " +
+                        "handler table): " + string.Join(", ", unrestored.Take(20).Select(x => $"0x{x:X8}")));
+
+                using (Context.Module)
+                    Context.Module = Context.AssemblyModule.Reload(
+                        Context.ModuleBytes, CreateDumpedMethodsRestorer(dumpedMethods), null);
+                return true;
+            }
+            catch
+            {
+                _restoredBodies = 0;
+                return false;
+            }
+        }
+
+        private static byte[] Slice(byte[] source, int start, int length)
+        {
+            var result = new byte[length];
+            Array.Copy(source, start, result, 0, length);
+            return result;
+        }
+
+        // NET Reactor 7.x section-2 keystream (the MurmurHash3 finalizer NE embeds; constants are version-fixed).
+        // seed is the constant 6 this NE version uses; ctr selects the reader (2 for the 3-int body header).
+        internal static int NecroBit77Key(int idx, int ctr)
+        {
+            const int seed = 6;
+            var num = unchecked(-1556008596 ^ (seed + 1) * -1640531527 ^ (idx + 3) * -2048144789 ^
+                                (ctr + 7) * -1028477387);
+            var num2 = unchecked((int)((num ^ (uint)num >> 16) * 2146121005));
+            var num3 = unchecked((num2 ^ (int)((uint)num2 >> 15)) * -2073254261);
+            return unchecked((num3 ^ (int)((uint)num3 >> 16)) | 0x40000000);
         }
 
         private static bool IsNewer45Decryption(MethodDef method)
