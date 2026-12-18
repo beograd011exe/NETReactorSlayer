@@ -37,6 +37,110 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
         public int ReturnKind; // 0 void, 1 object, 2 long
     }
 
+    internal sealed class RegVmCallback
+    {
+        public int Slot;
+        public string Name;
+    }
+
+    /// <summary>Semantic role of a VM handler. The handler numbers are permuted per protected build (each
+    /// assembly embeds its own obfuscated copy of the VM runtime), so the translator works on roles.</summary>
+    internal enum RegVmRole
+    {
+        None = 0,
+        LdImm32,          // r[A] = (long)(int)imm
+        LdImm64,          // r[A] = imm
+        Mov,              // r[A] = r[B]
+        MovObj,           // obj[A] = obj[B]
+        ConstObj,         // obj[A] = constants[imm]
+        ConstRtObj,       // obj[A] = runtimeObjects[imm]
+        NullObj,          // obj[A] = null
+        Return,           // return r[B]
+        RetVoid,          // return 0
+        Branch,           // kinded branch (0..7)
+        Alu,              // ALU meta-op / imm form
+        CallSite,         // call through Class16/Class17
+        Div32,            // r[A] = (int)r[B] / (int)r[C]
+        Rem32,            // r[A] = (int)r[B] % (int)r[C]
+        Trunc32,          // r[A] = (long)(int)r[B]
+        UInt32,           // r[A] = (long)(uint)r[B]
+        Byte32,           // r[A] = (long)(byte)r[B]
+        CallbackVoid,     // Class27 slot 5: cb(obj[B]) -> obj[A] = obj[B]
+        CallbackObj,      // Class27 slot 4: obj[A] = cb()
+        Callback3,        // Class27 slot 3: r[A] = r[C]; cb(obj[B], r[C])
+        CallbackLong,     // Class27 slot 2: r[A] = cb(obj[B])
+        CallbackLongVoid, // Class27 slot 1: r[A] = r[B]; cb(r[B])
+        CallbackClass41,  // Class41 slot 4: obj[A] = cb()
+        ArrayGet,         // r[A] = Class21.smethod_0((Array)obj[B], (int)r[C], imm)
+        ArrayLen,         // r[A] = ((Array)obj[B]).LongLength
+        ArraySet,         // r[A] = Class21.smethod_1((Array)obj[B], (int)r[C], r[D], imm)
+        NewByteArr,       // obj[A] = new byte[r[B]]
+        Throw,            // throw (Exception)obj[B]
+        ExNew,            // struct19[A] = new Struct19(2, B, imm)   (VM exception frame)
+        ExCall17,         // VM exception value store
+        ExCall20          // VM exception match / handler entry
+    }
+
+    internal static class RegVmRoleMap
+    {
+        /// <summary>Handler numbers of the runtime copy embedded in the profile-D sample (slay_D).</summary>
+        public static readonly RegVmRole[] ProfileD = Build(new[]
+        {
+            (16, RegVmRole.LdImm32), (25, RegVmRole.LdImm64), (18, RegVmRole.Mov),
+            (28, RegVmRole.MovObj), (11, RegVmRole.ConstObj), (24, RegVmRole.ConstRtObj),
+            (21, RegVmRole.NullObj), (240, RegVmRole.Return), (223, RegVmRole.RetVoid),
+            (8, RegVmRole.Branch), (9, RegVmRole.Alu), (229, RegVmRole.CallSite),
+            (42, RegVmRole.Div32), (52, RegVmRole.Rem32),
+            (107, RegVmRole.Trunc32), (137, RegVmRole.Trunc32), (121, RegVmRole.UInt32),
+            (143, RegVmRole.Byte32),
+            (3, RegVmRole.CallbackVoid), (7, RegVmRole.CallbackObj), (228, RegVmRole.Callback3),
+            (175, RegVmRole.CallbackLong), (207, RegVmRole.CallbackLongVoid),
+            (242, RegVmRole.CallbackClass41),
+            (183, RegVmRole.ArrayGet), (192, RegVmRole.ArrayLen), (193, RegVmRole.ArraySet),
+            (238, RegVmRole.NewByteArr), (241, RegVmRole.Throw),
+            (27, RegVmRole.ExNew), (17, RegVmRole.ExCall17), (20, RegVmRole.ExCall20)
+        });
+
+        /// <summary>Handler numbers of the runtime copy embedded in the profile-E sample (slay_E).</summary>
+        public static readonly RegVmRole[] ProfileE = Build(new[]
+        {
+            (39, RegVmRole.LdImm32), (32, RegVmRole.LdImm64), (37, RegVmRole.LdImm64),
+            (33, RegVmRole.Mov), (27, RegVmRole.MovObj), (42, RegVmRole.ConstObj),
+            (36, RegVmRole.NullObj), (71, RegVmRole.Return), (125, RegVmRole.RetVoid),
+            (47, RegVmRole.Branch), (48, RegVmRole.Alu), (84, RegVmRole.CallSite),
+            (9, RegVmRole.Div32), (3, RegVmRole.Rem32)
+        });
+
+        public static readonly RegVmRole[][] All = { ProfileD, ProfileE };
+
+        private static RegVmRole[] Build((int handler, RegVmRole role)[] entries)
+        {
+            var map = new RegVmRole[256];
+            foreach (var (handler, role) in entries)
+                map[handler] = role;
+            return map;
+        }
+
+        public static RegVmRole[] Pick(RegVmProgram program)
+        {
+            foreach (var map in All)
+            {
+                var ok = true;
+                foreach (var insn in program.Insns)
+                    if (map[insn.Handler] == RegVmRole.None)
+                    {
+                        ok = false;
+                        break;
+                    }
+
+                if (ok)
+                    return map;
+            }
+
+            return null;
+        }
+    }
+
     internal sealed class RegVmProgram
     {
         public int Id;
@@ -49,8 +153,11 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
         public int[] ObjArgSlots;
         public int[] ArgKinds;
         public object[] Constants;
+        public object[] RuntimeObjects;
         public RegVmCallSite[] CallSites;
         public RegVmTarget[] Targets;
+        public RegVmCallback[] Callbacks;
+        public RegVmCallback[] Class41Callbacks;
         public int[][] JumpTables;
         public uint Key0;
         public ulong Key64;

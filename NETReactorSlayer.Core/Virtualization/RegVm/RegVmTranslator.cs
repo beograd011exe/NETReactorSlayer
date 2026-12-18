@@ -9,13 +9,14 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
     /// <summary>
     ///     Translates a decoded NET Reactor 7.7.2 register-VM program back into a dnlib <see cref="CilBody" />.
     ///     Registers become a <c>long[]</c> local, object slots an <c>object[]</c> local, VM branches become
-    ///     real IL branches. Call sites (op 219) are resolved to the wrapper method the VM delegates to (the
-    ///     Class17 target): the wrapper takes <c>(object, Struct7[])</c> where each <c>Struct7</c> is the VM's
-    ///     (long, object) argument box, so the call is emitted generically without pattern-matching the wrapper.
+    ///     real IL branches. Handlers are dispatched by semantic role (their numbers are permuted per build).
+    ///     Call sites (Class16/Class17) call the wrapper method the VM delegates to; runtime callbacks
+    ///     (Class27/Class41) and the array helpers are resolved by name / signature in the module.
     /// </summary>
     internal static class RegVmTranslator
     {
-        public static CilBody Translate(MethodDef stub, RegVmProgram program, RegVmDecoded dec, ModuleDef module)
+        public static CilBody Translate(MethodDef stub, RegVmProgram program, RegVmDecoded dec,
+            RegVmRole[] roles, ModuleDef module)
         {
             if (program.ArgKinds == null)
                 throw new InvalidOperationException("VM program has no argument descriptors.");
@@ -72,28 +73,47 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             var targets = new HashSet<int> { 0 };
             for (var k = 0; k < program.Insns.Length; k++)
             {
-                if (program.Insns[k].Handler == 8 && dec.BranchKind[k] >= 0 && dec.BranchKind[k] != 5 &&
-                    dec.BranchTarget[k] >= 0)
-                    targets.Add(dec.BranchTarget[k]);
-                else if (program.Insns[k].Handler == 9)
+                var role = roles[program.Insns[k].Handler];
+                if (role == RegVmRole.Branch)
                 {
-                    var w = dec.AluWord[k];
-                    if (!dec.AluImmForm[k] && (w & 3) == 0 && ((w >> 15) & 1) != 0)
+                    int kind = dec.BranchKind[k];
+                    if (kind == 5)
                     {
-                        var t = unchecked(program.Insns[k].D ^ (int)RegVmDecoder.MaskAt(program, k));
-                        if (t >= 0 && t < program.Insns.Length)
-                            targets.Add(t);
+                        var ti = dec.BranchTable[k];
+                        if (ti >= 0 && program.JumpTables != null && ti < program.JumpTables.Length &&
+                            program.JumpTables[ti] != null)
+                            foreach (var t in program.JumpTables[ti])
+                            {
+                                var target = t;
+                                if (target >= 0 && target < program.Insns.Length)
+                                    targets.Add(target);
+                            }
+                        if (program.Insns[k].C >= 0 && program.Insns[k].C < program.Insns.Length)
+                            targets.Add(program.Insns[k].C);
                     }
+                    else if (dec.BranchTarget[k] >= 0)
+                        targets.Add(dec.BranchTarget[k]);
+                }
+                else if (role == RegVmRole.Alu && !dec.AluImmForm[k] && (dec.AluWord[k] & 3) == 0 &&
+                         ((dec.AluWord[k] >> 15) & 1) != 0)
+                {
+                    var t = unchecked(program.Insns[k].D ^ (int)RegVmDecoder.MaskAt(program, k));
+                    if (t >= 0 && t < program.Insns.Length)
+                        targets.Add(t);
                 }
             }
 
             var labels = new Dictionary<int, Instruction>();
             foreach (var t in targets)
                 labels[t] = Instruction.Create(OpCodes.Nop);
+            var descriptors = new Dictionary<int, int>();
+            foreach (var insn in program.Insns)
+                if (roles[insn.Handler] == RegVmRole.ExNew)
+                    descriptors[insn.A] = insn.B; // descriptor slot -> object slot
             var ctx = new EmitContext
             {
-                Module = module, Program = program, Decoded = dec, Body = body, R = r, Obj = obj,
-                Labels = labels
+                Module = module, Program = program, Decoded = dec, Roles = roles, Body = body, R = r, Obj = obj,
+                Labels = labels, Descriptors = descriptors
             };
 
             for (var k = 0; k < program.Insns.Length; k++)
@@ -102,19 +122,25 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                     c.Add(labels[k]);
 
                 var ins = program.Insns[k];
-                switch (ins.Handler)
+                var role = roles[ins.Handler];
+                switch (role)
                 {
-                    case 16: // r[A] = imm
+                    case RegVmRole.LdImm32: // r[A] = (long)(int)imm
+                        BeginStoreReg(c, r, ins.A);
+                        c.Add(Instruction.Create(OpCodes.Ldc_I8, (long)unchecked((int)ins.Imm)));
+                        c.Add(Instruction.Create(OpCodes.Stelem_I8));
+                        break;
+                    case RegVmRole.LdImm64: // r[A] = imm
                         BeginStoreReg(c, r, ins.A);
                         c.Add(Instruction.Create(OpCodes.Ldc_I8, ins.Imm));
                         c.Add(Instruction.Create(OpCodes.Stelem_I8));
                         break;
-                    case 18: // r[A] = r[B]
+                    case RegVmRole.Mov:
                         BeginStoreReg(c, r, ins.A);
                         LoadReg(c, r, ins.B);
                         c.Add(Instruction.Create(OpCodes.Stelem_I8));
                         break;
-                    case 28: // obj[A] = obj[B]
+                    case RegVmRole.MovObj:
                         c.Add(Instruction.Create(OpCodes.Ldloc, obj));
                         EmitInt(c, ins.A);
                         c.Add(Instruction.Create(OpCodes.Ldloc, obj));
@@ -122,19 +148,22 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                         c.Add(Instruction.Create(OpCodes.Ldelem_Ref));
                         c.Add(Instruction.Create(OpCodes.Stelem_Ref));
                         break;
-                    case 21: // obj[A] = null
+                    case RegVmRole.NullObj:
                         c.Add(Instruction.Create(OpCodes.Ldloc, obj));
                         EmitInt(c, ins.A);
                         c.Add(Instruction.Create(OpCodes.Ldnull));
                         c.Add(Instruction.Create(OpCodes.Stelem_Ref));
                         break;
-                    case 11: // obj[A] = constants[imm]
+                    case RegVmRole.ConstObj:
                         c.Add(Instruction.Create(OpCodes.Ldloc, obj));
                         EmitInt(c, ins.A);
                         EmitConstant(c, program, (int)ins.Imm);
                         c.Add(Instruction.Create(OpCodes.Stelem_Ref));
                         break;
-                    case 42: // div32
+                    case RegVmRole.ConstRtObj:
+                        EmitRuntimeObject(ctx, ins);
+                        break;
+                    case RegVmRole.Div32:
                         BeginStoreReg(c, r, ins.A);
                         LoadReg32(c, r, ins.B);
                         LoadReg32(c, r, ins.C);
@@ -142,7 +171,7 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                         c.Add(Instruction.Create(OpCodes.Conv_I8));
                         c.Add(Instruction.Create(OpCodes.Stelem_I8));
                         break;
-                    case 52: // rem32
+                    case RegVmRole.Rem32:
                         BeginStoreReg(c, r, ins.A);
                         LoadReg32(c, r, ins.B);
                         LoadReg32(c, r, ins.C);
@@ -150,23 +179,126 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                         c.Add(Instruction.Create(OpCodes.Conv_I8));
                         c.Add(Instruction.Create(OpCodes.Stelem_I8));
                         break;
-                    case 240: // return r[B]
+                    case RegVmRole.Trunc32:
+                        BeginStoreReg(c, r, ins.A);
+                        LoadReg32(c, r, ins.B);
+                        c.Add(Instruction.Create(OpCodes.Conv_I8));
+                        c.Add(Instruction.Create(OpCodes.Stelem_I8));
+                        break;
+                    case RegVmRole.UInt32:
+                        BeginStoreReg(c, r, ins.A);
+                        LoadReg(c, r, ins.B);
+                        c.Add(Instruction.Create(OpCodes.Conv_U4));
+                        c.Add(Instruction.Create(OpCodes.Conv_U8));
+                        c.Add(Instruction.Create(OpCodes.Stelem_I8));
+                        break;
+                    case RegVmRole.Byte32:
+                        BeginStoreReg(c, r, ins.A);
+                        LoadReg(c, r, ins.B);
+                        c.Add(Instruction.Create(OpCodes.Conv_U1));
+                        c.Add(Instruction.Create(OpCodes.Conv_I8));
+                        c.Add(Instruction.Create(OpCodes.Stelem_I8));
+                        break;
+                    case RegVmRole.NewByteArr:
+                        c.Add(Instruction.Create(OpCodes.Ldloc, obj));
+                        EmitInt(c, ins.A);
+                        LoadReg32(c, r, ins.B);
+                        c.Add(Instruction.Create(OpCodes.Newarr, module.CorLibTypes.Byte.TypeDefOrRef));
+                        c.Add(Instruction.Create(OpCodes.Stelem_Ref));
+                        break;
+                    case RegVmRole.Throw:
+                        c.Add(Instruction.Create(OpCodes.Ldloc, obj));
+                        EmitInt(c, ins.B);
+                        c.Add(Instruction.Create(OpCodes.Ldelem_Ref));
+                        c.Add(Instruction.Create(OpCodes.Castclass, ExceptionType(module)));
+                        c.Add(Instruction.Create(OpCodes.Throw));
+                        break;
+                    case RegVmRole.CallbackVoid:
+                        EmitCallbackVoid(ctx, ins);
+                        break;
+                    case RegVmRole.CallbackObj:
+                        EmitCallbackObj(ctx, ins, program.Callbacks);
+                        break;
+                    case RegVmRole.Callback3:
+                        EmitCallback3(ctx, ins);
+                        break;
+                    case RegVmRole.CallbackLong:
+                        EmitCallbackLong(ctx, ins);
+                        break;
+                    case RegVmRole.CallbackLongVoid:
+                        EmitCallbackLongVoid(ctx, ins);
+                        break;
+                    case RegVmRole.CallbackClass41:
+                        EmitCallbackObj(ctx, ins, program.Class41Callbacks);
+                        break;
+                    case RegVmRole.ArrayGet:
+                        EmitArrayGet(ctx, ins);
+                        break;
+                    case RegVmRole.ArrayLen:
+                        BeginStoreReg(c, r, ins.A);
+                        c.Add(Instruction.Create(OpCodes.Ldloc, obj));
+                        EmitInt(c, ins.B);
+                        c.Add(Instruction.Create(OpCodes.Ldelem_Ref));
+                        c.Add(Instruction.Create(OpCodes.Castclass, module.CorLibTypes.GetTypeRef("System", "Array")));
+                        c.Add(Instruction.Create(OpCodes.Ldlen));
+                        c.Add(Instruction.Create(OpCodes.Conv_I8));
+                        c.Add(Instruction.Create(OpCodes.Stelem_I8));
+                        break;
+                    case RegVmRole.ArraySet:
+                        EmitArraySet(ctx, ins);
+                        break;
+                    case RegVmRole.Return:
                         EmitReturnValue(ctx, stub, () => LoadReg(c, r, ins.B));
                         break;
-                    case 223: // return 0
+                    case RegVmRole.RetVoid:
                         EmitReturnValue(ctx, stub, () => c.Add(Instruction.Create(OpCodes.Ldc_I8, 0L)));
                         break;
-                    case 8:
+                    case RegVmRole.Branch:
                         EmitBranch(ctx, k, ins);
                         break;
-                    case 9:
+                    case RegVmRole.Alu:
                         EmitAlu(ctx, k, ins);
                         break;
-                    case 229:
+                    case RegVmRole.CallSite:
                         EmitCallSite(ctx, (int)ins.Imm);
                         break;
+                    case RegVmRole.ExNew:
+                        // struct19_[A] = object-slot reference to obj[B]; the descriptor is only used by
+                        // ExCall17 / ExCall20 below, which were resolved statically in the pre-pass.
+                        break;
+                    case RegVmRole.ExCall17:
+                    {
+                        // v = obj[C]; obj[descriptor(B)] = v; obj[A] = v;
+                        var slot = ResolveDescriptor(ctx, ins.B);
+                        c.Add(Instruction.Create(OpCodes.Ldloc, obj));
+                        EmitInt(c, slot);
+                        c.Add(Instruction.Create(OpCodes.Ldloc, obj));
+                        EmitInt(c, ins.C);
+                        c.Add(Instruction.Create(OpCodes.Ldelem_Ref));
+                        c.Add(Instruction.Create(OpCodes.Stelem_Ref));
+                        c.Add(Instruction.Create(OpCodes.Ldloc, obj));
+                        EmitInt(c, ins.A);
+                        c.Add(Instruction.Create(OpCodes.Ldloc, obj));
+                        EmitInt(c, ins.C);
+                        c.Add(Instruction.Create(OpCodes.Ldelem_Ref));
+                        c.Add(Instruction.Create(OpCodes.Stelem_Ref));
+                        break;
+                    }
+                    case RegVmRole.ExCall20:
+                    {
+                        // obj[A] = obj[descriptor(B)]
+                        var slot = ResolveDescriptor(ctx, ins.B);
+                        c.Add(Instruction.Create(OpCodes.Ldloc, obj));
+                        EmitInt(c, ins.A);
+                        c.Add(Instruction.Create(OpCodes.Ldloc, obj));
+                        EmitInt(c, slot);
+                        c.Add(Instruction.Create(OpCodes.Ldelem_Ref));
+                        c.Add(Instruction.Create(OpCodes.Stelem_Ref));
+                        break;
+                    }
                     default:
-                        throw new InvalidOperationException($"unsupported VM opcode {ins.Op} (handler {ins.Handler}).");
+                        throw new InvalidOperationException(
+                            $"unsupported VM handler {ins.Handler} ({role}).");
                 }
             }
 
@@ -179,10 +311,265 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             public ModuleDef Module;
             public RegVmProgram Program;
             public RegVmDecoded Decoded;
+            public RegVmRole[] Roles;
             public CilBody Body;
             public Local R;
             public Local Obj;
+            public Local ObjTemp;
             public Dictionary<int, Instruction> Labels;
+            public Dictionary<int, int> Descriptors;
+        }
+
+        private static int ResolveDescriptor(EmitContext ctx, int slot)
+        {
+            if (ctx.Descriptors != null && ctx.Descriptors.TryGetValue(slot, out var target))
+                return target;
+            throw new InvalidOperationException($"VM exception descriptor {slot} was never created.");
+        }
+
+        private static ITypeDefOrRef ExceptionType(ModuleDef module) =>
+            new TypeRefUser(module, "System", "Exception", module.CorLibTypes.AssemblyRef);
+
+        private static void EmitRuntimeObject(EmitContext ctx, RegVmInsn ins)
+        {
+            var c = ctx.Body.Instructions;
+            var index = (int)ins.Imm;
+            var value = ctx.Program.RuntimeObjects != null && index >= 0 && index < ctx.Program.RuntimeObjects.Length
+                ? ctx.Program.RuntimeObjects[index]
+                : null;
+            var type = value switch
+            {
+                Type t => t,
+                RuntimeTypeHandle h => global::System.Type.GetTypeFromHandle(h),
+                _ => null
+            };
+            if (type != null)
+            {
+                if (TryEmitType(ctx, ins.A, type, value))
+                    return;
+                throw new InvalidOperationException($"runtime type {type.FullName} not found in module.");
+            }
+
+            c.Add(Instruction.Create(OpCodes.Ldloc, ctx.Obj));
+            EmitInt(c, ins.A);
+            switch (value)
+            {
+                case null: c.Add(Instruction.Create(OpCodes.Ldnull)); break;
+                case string s: c.Add(Instruction.Create(OpCodes.Ldstr, s)); break;
+                default: throw new InvalidOperationException($"unsupported runtime object {value.GetType().Name}.");
+            }
+            c.Add(Instruction.Create(OpCodes.Stelem_Ref));
+        }
+
+        private static bool TryEmitType(EmitContext ctx, int slot, Type type, object value)
+        {
+            ITypeDefOrRef token = null;
+            foreach (var t in ctx.Module.GetTypes())
+                if (t.FullName == type.FullName)
+                {
+                    token = t;
+                    break;
+                }
+
+            if (token == null)
+                foreach (var t in ctx.Module.GetTypeRefs())
+                    if (t.FullName == type.FullName)
+                    {
+                        token = t;
+                        break;
+                    }
+
+            if (token == null)
+                return false;
+
+            var c = ctx.Body.Instructions;
+            c.Add(Instruction.Create(OpCodes.Ldloc, ctx.Obj));
+            EmitInt(c, slot);
+            c.Add(Instruction.Create(OpCodes.Ldtoken, token));
+            var typeRef = new TypeRefUser(ctx.Module, "System", "Type", ctx.Module.CorLibTypes.AssemblyRef);
+            var rthRef = new TypeRefUser(ctx.Module, "System", "RuntimeTypeHandle", ctx.Module.CorLibTypes.AssemblyRef);
+            if (value is RuntimeTypeHandle)
+            {
+                // The VM passes the raw handle (boxed into a Struct7) to Type.GetTypeFromHandle wrappers.
+                c.Add(Instruction.Create(OpCodes.Box, rthRef));
+            }
+            else
+            {
+                var getTypeFromHandle = new MemberRefUser(ctx.Module, "GetTypeFromHandle",
+                    MethodSig.CreateStatic(typeRef.ToTypeSig(), rthRef.ToTypeSig()), typeRef);
+                c.Add(Instruction.Create(OpCodes.Call, getTypeFromHandle));
+            }
+
+            c.Add(Instruction.Create(OpCodes.Stelem_Ref));
+            return true;
+        }
+
+        // ---- callbacks (Class27 / Class41) -----------------------------------------------------------------
+
+        private static MethodDef ResolveCallback(EmitContext ctx, RegVmCallback[] table, int index, int slot)
+        {
+            if (table == null || index < 0 || index >= table.Length)
+                throw new InvalidOperationException($"callback index {index} out of range.");
+            var cb = table[index];
+            if (cb == null || cb.Slot != slot)
+                throw new InvalidOperationException($"callback {index} is not slot {slot}.");
+            var target = ctx.Module.GetTypes().SelectMany(t => t.Methods)
+                .FirstOrDefault(m => m.Name == cb.Name && m.IsStatic && m.HasBody);
+            if (target == null)
+                throw new InvalidOperationException($"callback target {cb.Name} not found in module.");
+            return target;
+        }
+
+        private static void EmitCallbackVoid(EmitContext ctx, RegVmInsn ins)
+        {
+            // v = obj[B]; cb(v); obj[A] = v;
+            var c = ctx.Body.Instructions;
+            var target = ResolveCallback(ctx, ctx.Program.Callbacks, (int)ins.Imm, 5);
+            c.Add(Instruction.Create(OpCodes.Ldloc, ctx.Obj));
+            EmitInt(c, ins.A);
+            c.Add(Instruction.Create(OpCodes.Ldloc, ctx.Obj));
+            EmitInt(c, ins.B);
+            c.Add(Instruction.Create(OpCodes.Ldelem_Ref));
+            c.Add(Instruction.Create(OpCodes.Dup));
+            c.Add(Instruction.Create(OpCodes.Stloc, TempObj(ctx)));
+            c.Add(Instruction.Create(OpCodes.Stelem_Ref));
+            c.Add(Instruction.Create(OpCodes.Ldloc, TempObj(ctx)));
+            c.Add(Instruction.Create(OpCodes.Call, target));
+            if (target.MethodSig.RetType.ElementType != ElementType.Void)
+                c.Add(Instruction.Create(OpCodes.Pop));
+        }
+
+        private static Local TempObj(EmitContext ctx)
+        {
+            if (ctx.ObjTemp == null)
+            {
+                ctx.ObjTemp = new Local(ctx.Module.CorLibTypes.Object);
+                ctx.Body.Variables.Add(ctx.ObjTemp);
+            }
+
+            return ctx.ObjTemp;
+        }
+
+        private static void EmitCallbackObj(EmitContext ctx, RegVmInsn ins, RegVmCallback[] table)
+        {
+            // obj[A] = cb();
+            var c = ctx.Body.Instructions;
+            var target = ResolveCallback(ctx, table, (int)ins.Imm, 4);
+            c.Add(Instruction.Create(OpCodes.Ldloc, ctx.Obj));
+            EmitInt(c, ins.A);
+            c.Add(Instruction.Create(OpCodes.Call, target));
+            c.Add(Instruction.Create(OpCodes.Stelem_Ref));
+        }
+
+        private static void EmitCallback3(EmitContext ctx, RegVmInsn ins)
+        {
+            // v = r[C]; cb(obj[B], v); r[A] = v;
+            var c = ctx.Body.Instructions;
+            var target = ResolveCallback(ctx, ctx.Program.Callbacks, (int)ins.Imm, 3);
+            BeginStoreReg(c, ctx.R, ins.A);
+            LoadReg(c, ctx.R, ins.C);
+            c.Add(Instruction.Create(OpCodes.Stelem_I8));
+            c.Add(Instruction.Create(OpCodes.Ldloc, ctx.Obj));
+            EmitInt(c, ins.B);
+            c.Add(Instruction.Create(OpCodes.Ldelem_Ref));
+            LoadReg(c, ctx.R, ins.C);
+            c.Add(Instruction.Create(OpCodes.Call, target));
+            if (target.MethodSig.RetType.ElementType != ElementType.Void)
+                c.Add(Instruction.Create(OpCodes.Pop));
+        }
+
+        private static void EmitCallbackLong(EmitContext ctx, RegVmInsn ins)
+        {
+            // r[A] = cb(obj[B]);
+            var c = ctx.Body.Instructions;
+            var target = ResolveCallback(ctx, ctx.Program.Callbacks, (int)ins.Imm, 2);
+            BeginStoreReg(c, ctx.R, ins.A);
+            c.Add(Instruction.Create(OpCodes.Ldloc, ctx.Obj));
+            EmitInt(c, ins.B);
+            c.Add(Instruction.Create(OpCodes.Ldelem_Ref));
+            c.Add(Instruction.Create(OpCodes.Call, target));
+            if (target.MethodSig.RetType.ElementType != ElementType.I8)
+                c.Add(Instruction.Create(OpCodes.Conv_I8));
+            c.Add(Instruction.Create(OpCodes.Stelem_I8));
+        }
+
+        private static void EmitCallbackLongVoid(EmitContext ctx, RegVmInsn ins)
+        {
+            // v = r[B]; cb(v); r[A] = v;
+            var c = ctx.Body.Instructions;
+            var target = ResolveCallback(ctx, ctx.Program.Callbacks, (int)ins.Imm, 1);
+            BeginStoreReg(c, ctx.R, ins.A);
+            LoadReg(c, ctx.R, ins.B);
+            c.Add(Instruction.Create(OpCodes.Stelem_I8));
+            LoadReg(c, ctx.R, ins.B);
+            c.Add(Instruction.Create(OpCodes.Call, target));
+            if (target.MethodSig.RetType.ElementType != ElementType.Void)
+                c.Add(Instruction.Create(OpCodes.Pop));
+        }
+
+        // ---- array helpers (Class21.smethod_0 / smethod_1) --------------------------------------------------
+
+        private static MethodDef FindArrayHelper(EmitContext ctx, bool isSet)
+        {
+            foreach (var type in ctx.Module.GetTypes())
+            foreach (var m in type.Methods)
+            {
+                if (!m.IsStatic || !m.HasBody || m.MethodSig == null)
+                    continue;
+                var p = m.MethodSig.Params;
+                if (m.MethodSig.RetType.ElementType != ElementType.I8)
+                    continue;
+                if (p.Count != (isSet ? 4 : 3))
+                    continue;
+                if (p[0].ElementType != ElementType.Class && p[0].ElementType != ElementType.Object)
+                    continue;
+                if (p[1].ElementType != ElementType.I4)
+                    continue;
+                if (isSet && p[2].ElementType != ElementType.I8)
+                    continue;
+                if (p[p.Count - 1].ElementType != ElementType.ValueType)
+                    continue;
+                return m;
+            }
+
+            return null;
+        }
+
+        private static void EmitArrayGet(EmitContext ctx, RegVmInsn ins)
+        {
+            // r[A] = helper((Array)obj[B], (int)r[C], imm)
+            var c = ctx.Body.Instructions;
+            var helper = FindArrayHelper(ctx, false);
+            if (helper == null)
+                throw new InvalidOperationException("array helper (Array,int,enum) not found.");
+            BeginStoreReg(c, ctx.R, ins.A);
+            c.Add(Instruction.Create(OpCodes.Ldloc, ctx.Obj));
+            EmitInt(c, ins.B);
+            c.Add(Instruction.Create(OpCodes.Ldelem_Ref));
+            c.Add(Instruction.Create(OpCodes.Castclass, ctx.Module.CorLibTypes.GetTypeRef("System", "Array")));
+            LoadReg32(c, ctx.R, ins.C);
+            EmitInt(c, (int)ins.Imm);
+            c.Add(Instruction.Create(OpCodes.Call, helper));
+            c.Add(Instruction.Create(OpCodes.Stelem_I8));
+        }
+
+        private static void EmitArraySet(EmitContext ctx, RegVmInsn ins)
+        {
+            // r[A] = helper((Array)obj[B], (int)r[C], r[D], imm)
+            var c = ctx.Body.Instructions;
+            var helper = FindArrayHelper(ctx, true);
+            if (helper == null)
+                throw new InvalidOperationException("array helper (Array,int,long,enum) not found.");
+            BeginStoreReg(c, ctx.R, ins.A);
+            c.Add(Instruction.Create(OpCodes.Ldloc, ctx.Obj));
+            EmitInt(c, ins.B);
+            c.Add(Instruction.Create(OpCodes.Ldelem_Ref));
+            c.Add(Instruction.Create(OpCodes.Castclass, ctx.Module.CorLibTypes.GetTypeRef("System", "Array")));
+            LoadReg32(c, ctx.R, ins.C);
+            LoadReg(c, ctx.R, ins.D);
+            EmitInt(c, (int)ins.Imm);
+            c.Add(Instruction.Create(OpCodes.Call, helper));
+            c.Add(Instruction.Create(OpCodes.Stelem_I8));
         }
 
         private static void EmitConstant(IList<Instruction> c, RegVmProgram program, int index)
@@ -281,7 +668,7 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             var c = ctx.Body.Instructions;
             var kind = ctx.Decoded.BranchKind[k];
             var target = ctx.Decoded.BranchTarget[k];
-            Instruction br;
+            Instruction br = null;
             switch (kind)
             {
                 case 0:
@@ -302,14 +689,37 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                     c.Add(Instruction.Create(OpCodes.Ldelem_Ref));
                     br = Instruction.Create(kind == 3 ? OpCodes.Brtrue : OpCodes.Brfalse, ctx.Labels[target]);
                     break;
+                case 5:
+                {
+                    // switch on r[B] through the VM's jump table; default target is C
+                    var ti = ctx.Decoded.BranchTable[k];
+                    if (ti < 0 || ctx.Program.JumpTables == null || ti >= ctx.Program.JumpTables.Length ||
+                        ctx.Program.JumpTables[ti] == null)
+                        throw new InvalidOperationException($"VM jump table {ti} not found.");
+                    var table = ctx.Program.JumpTables[ti];
+                    var defaultTarget = ins.C >= 0 && ins.C < ctx.Program.Insns.Length ? ins.C : 0;
+                    var switchTargets = new Instruction[table.Length];
+                    for (var i = 0; i < table.Length; i++)
+                    {
+                        var t = table[i];
+                        switchTargets[i] = t >= 0 && t < ctx.Program.Insns.Length
+                            ? ctx.Labels[t]
+                            : ctx.Labels[defaultTarget];
+                    }
+                    LoadReg32(c, ctx.R, ins.B);
+                    c.Add(Instruction.Create(OpCodes.Switch, switchTargets));
+                    c.Add(Instruction.Create(OpCodes.Br, ctx.Labels[defaultTarget]));
+                    break;
+                }
                 default:
                     throw new InvalidOperationException($"unsupported branch kind {kind}.");
             }
 
-            c.Add(br);
+            if (br != null)
+                c.Add(br);
         }
 
-        // ---- ALU (op 255) -------------------------------------------------------------------------------
+        // ---- ALU (meta-op) ---------------------------------------------------------------------------------
 
         private static void EmitAlu(EmitContext ctx, int k, RegVmInsn ins)
         {
@@ -391,29 +801,32 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
 
                     if (b20)
                     {
-                        if (inv || b21)
-                            throw new InvalidOperationException("reversed ALU chain is not translated.");
                         var (ax, ay, az) = Sel38(selA, ins.B, ins.C, ins.D);
                         var aw = PickHi(w, ax, ay, az);
                         BeginStoreReg(c, ctx.R, ins.A);
                         if (is64)
                         {
+                            // t = op1(x, y); t2 = inv ? op2(z, t) : op2(t, z); res = b21 ? op3(w, t2) : op3(t2, w)
+                            if (b21) LoadReg(c, ctx.R, aw);
+                            if (inv) LoadReg(c, ctx.R, az);
                             LoadReg(c, ctx.R, ax);
                             LoadReg(c, ctx.R, ay);
                             c.Add(Instruction.Create(BinaryOpcode(op1)));
-                            LoadReg(c, ctx.R, az);
+                            if (!inv) LoadReg(c, ctx.R, az);
                             c.Add(Instruction.Create(BinaryOpcode(op2)));
-                            LoadReg(c, ctx.R, aw);
+                            if (!b21) LoadReg(c, ctx.R, aw);
                             c.Add(Instruction.Create(BinaryOpcode(op3)));
                         }
                         else
                         {
+                            if (b21) LoadReg32(c, ctx.R, aw);
+                            if (inv) LoadReg32(c, ctx.R, az);
                             LoadReg32(c, ctx.R, ax);
                             LoadReg32(c, ctx.R, ay);
                             c.Add(Instruction.Create(BinaryOpcode(op1)));
-                            LoadReg32(c, ctx.R, az);
+                            if (!inv) LoadReg32(c, ctx.R, az);
                             c.Add(Instruction.Create(BinaryOpcode(op2)));
-                            LoadReg32(c, ctx.R, aw);
+                            if (!b21) LoadReg32(c, ctx.R, aw);
                             c.Add(Instruction.Create(BinaryOpcode(op3)));
                             c.Add(Instruction.Create(OpCodes.Conv_I8));
                         }
@@ -685,7 +1098,7 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             }
         }
 
-        // ---- call sites ----------------------------------------------------------------------------------
+        // ---- call sites (Class16 / Class17) ----------------------------------------------------------------
 
         private static void EmitCallSite(EmitContext ctx, int siteIndex)
         {
@@ -716,7 +1129,6 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                     throw new InvalidOperationException("Struct7(long, object) constructor not found.");
             }
 
-            // destination (array + index pushed before the value)
             if (target.ReturnKind == 2)
                 BeginStoreReg(c, ctx.R, site.Dest);
             else if (target.ReturnKind == 1)
@@ -725,7 +1137,6 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                 EmitInt(c, site.Dest);
             }
 
-            // target object (or null)
             if (site.ObjSlot < 0)
                 c.Add(Instruction.Create(OpCodes.Ldnull));
             else
@@ -735,7 +1146,6 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                 c.Add(Instruction.Create(OpCodes.Ldelem_Ref));
             }
 
-            // arguments
             for (var i = 0; i < target.ArgCount; i++)
             {
                 var src = i < site.Args.Length ? site.Args[i] : 0;

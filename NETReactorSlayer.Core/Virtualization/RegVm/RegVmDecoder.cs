@@ -21,7 +21,7 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
     /// </summary>
     internal static class RegVmDecoder
     {
-        public static RegVmDecoded Decode(RegVmProgram p)
+        public static RegVmDecoded Decode(RegVmProgram p, RegVmRole[] roleMap)
         {
             var n = p.Insns.Length;
             var dec = new RegVmDecoded
@@ -90,14 +90,43 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                     ins.Reseed = flag;
                     ins.Key = num7;
 
-                    if (ins.Handler == 8)
+                    var role = roleMap == null ? RegVmRole.None : roleMap[ins.Handler];
+                    if (role == RegVmRole.Branch)
                         DecodeBranch(p, dec, k, ins, u0);
-                    else if (ins.Handler == 9)
+                    else if (role == RegVmRole.Alu)
                         DecodeAlu(p, dec, k, ins, u0);
                 }
             }
 
             return dec;
+        }
+
+        /// <summary>Fills the branch targets / ALU selector words once the handler role map is known.</summary>
+        public static void DecodeControl(RegVmProgram p, RegVmDecoded dec, RegVmRole[] roleMap,
+            bool permuteOperands = false)
+        {
+            // The profile-E runtime copy reads the four encoded operands in a different order:
+            // handler A = decoded B, handler B = decoded D, handler C = decoded C, handler D = decoded A.
+            if (permuteOperands)
+                foreach (var ins in p.Insns)
+                {
+                    var a = ins.A;
+                    var b = ins.B;
+                    var d = ins.D;
+                    ins.A = b;
+                    ins.B = d;
+                    ins.D = a;
+                }
+
+            for (var k = 0; k < p.Insns.Length; k++)
+            {
+                var ins = p.Insns[k];
+                var role = roleMap[ins.Handler];
+                if (role == RegVmRole.Branch)
+                    DecodeBranch(p, dec, k, ins, p.Key0);
+                else if (role == RegVmRole.Alu)
+                    DecodeAlu(p, dec, k, ins, p.Key0);
+            }
         }
 
         private static void DecodeBranch(RegVmProgram p, RegVmDecoded dec, int k, RegVmInsn ins, uint u0)

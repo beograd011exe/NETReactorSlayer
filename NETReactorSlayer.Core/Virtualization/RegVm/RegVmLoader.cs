@@ -125,12 +125,13 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                 return null;
 
             FieldDef struct14Field = null, uintField = null, ulongField = null, int8Field = null, boolField = null;
-            FieldDef class16Field = null, class17Field = null, obj0Field = null, jaggedField = null;
+            FieldDef class16Field = null, class17Field = null, class27Field = null, class41Field = null;
+            FieldDef obj0Field = null, jaggedField = null;
             var intFields = new List<FieldDef>();
             var intArrays = new List<FieldDef>();
             var enumArrays = new List<FieldDef>();
             var objArrays = new List<FieldDef>();
-            TypeDef struct14Type = null, class16Type = null, class17Type = null;
+            TypeDef struct14Type = null, class16Type = null, class17Type = null, class27Type = null, class41Type = null;
             var sawUlong = false;
 
             foreach (var fd in td.Fields)
@@ -188,6 +189,16 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                     {
                         class17Field = fd;
                         class17Type = etd;
+                    }
+                    else if (class27Field == null && IsDelegateHolder(etd, 8))
+                    {
+                        class27Field = fd;
+                        class27Type = etd;
+                    }
+                    else if (class41Field == null && IsDelegateHolder(etd, 5))
+                    {
+                        class41Field = fd;
+                        class41Type = etd;
                     }
 
                     continue;
@@ -267,8 +278,45 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                 program.CallSites = ReadCallSites(module, context, F(class16Field), class16Type);
             if (class17Field != null && class17Type != null)
                 program.Targets = ReadTargets(context, F(class17Field), class17Type);
+            if (class27Field != null && class27Type != null)
+                program.Callbacks = ReadCallbacks(context, F(class27Field), class27Type);
+            if (class41Field != null && class41Type != null)
+                program.Class41Callbacks = ReadCallbacks(context, F(class41Field), class41Type);
+            if (objArrays.Count > 1)
+                program.RuntimeObjects = F(objArrays[1]).GetValue(context) as object[] ?? new object[0];
 
             return program;
+        }
+
+        private static RegVmCallback[] ReadCallbacks(object context, FieldInfo fi, TypeDef td)
+        {
+            var arr = fi.GetValue(context) as Array;
+            if (arr == null)
+                return new RegVmCallback[0];
+            var elemType = arr.GetType().GetElementType();
+            var fields = td.Fields.Where(x => !x.IsStatic)
+                .Select(x => elemType.GetField(x.Name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                .ToArray();
+            var result = new RegVmCallback[arr.Length];
+            for (var i = 0; i < arr.Length; i++)
+            {
+                var e = arr.GetValue(i);
+                RegVmCallback cb = null;
+                for (var slot = 0; slot < fields.Length; slot++)
+                {
+                    if (fields[slot] == null)
+                        continue;
+                    if (fields[slot].GetValue(e) is Delegate del)
+                    {
+                        cb = new RegVmCallback { Slot = slot, Name = del.Method.Name };
+                        break;
+                    }
+                }
+
+                result[i] = cb;
+            }
+
+            return result;
         }
 
         private static RegVmCallSite[] ReadCallSites(ModuleDef module, object context, FieldInfo fi, TypeDef td)
@@ -381,6 +429,17 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                    f[2].FieldType.ElementType == ElementType.I4 &&
                    f[3].FieldType is SZArraySig a && a.Next.ElementType == ElementType.I4 &&
                    f[4].FieldType.ElementType == ElementType.I4;
+        }
+
+        private static bool IsDelegateHolder(TypeDef td, int fieldCount)
+        {
+            var f = td.Fields.Where(x => !x.IsStatic).ToArray();
+            if (f.Length != fieldCount)
+                return false;
+            foreach (var fd in f)
+                if (fd.FieldType.ElementType != ElementType.Class && fd.FieldType.ElementType != ElementType.Object)
+                    return false;
+            return true;
         }
 
         private static bool IsClass17(ModuleDef module, TypeDef td)

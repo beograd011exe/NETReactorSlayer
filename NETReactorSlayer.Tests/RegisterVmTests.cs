@@ -41,6 +41,16 @@ namespace NETReactorSlayer.Tests
             return dec;
         }
 
+        private static RegVmRole[] TestRoles()
+        {
+            var roles = new RegVmRole[256];
+            roles[16] = RegVmRole.LdImm32;
+            roles[18] = RegVmRole.Mov;
+            roles[240] = RegVmRole.Return;
+            roles[223] = RegVmRole.RetVoid;
+            return roles;
+        }
+
         private static MethodDef BuildStub(ModuleDef module, string name)
         {
             var type = new TypeDefUser("Ns", "T", module.CorLibTypes.Object.TypeDefOrRef);
@@ -60,7 +70,7 @@ namespace NETReactorSlayer.Tests
             var program = BuildProgram(
                 new RegVmInsn { Handler = 16, A = 2, Imm = 42 },   // r[2] = 42
                 new RegVmInsn { Handler = 240, B = 2 });           // return r[2]
-            var body = RegVmTranslator.Translate(stub, program, EmptyDecoded(program), module);
+            var body = RegVmTranslator.Translate(stub, program, EmptyDecoded(program), TestRoles(), module);
 
             Assert.Equal(2, body.Variables.Count);
             Assert.Contains(body.Instructions, x => x.OpCode.Code == Code.Ldc_I8 && (long)x.Operand == 42L);
@@ -77,7 +87,7 @@ namespace NETReactorSlayer.Tests
                 new RegVmInsn { Handler = 16, A = 1, Imm = 7 },
                 new RegVmInsn { Handler = 18, A = 2, B = 1 },      // r[2] = r[1]
                 new RegVmInsn { Handler = 240, B = 2 });
-            var body = RegVmTranslator.Translate(stub, program, EmptyDecoded(program), module);
+            var body = RegVmTranslator.Translate(stub, program, EmptyDecoded(program), TestRoles(), module);
 
             Assert.Contains(body.Instructions, x => x.OpCode.Code == Code.Ldelem_I8);
             Assert.Equal(Code.Ret, body.Instructions.Last().OpCode.Code);
@@ -90,7 +100,35 @@ namespace NETReactorSlayer.Tests
             var stub = BuildStub(module, "F");
             var program = BuildProgram(new RegVmInsn { Handler = 250 });
             Assert.Throws<InvalidOperationException>(() =>
-                RegVmTranslator.Translate(stub, program, EmptyDecoded(program), module));
+                RegVmTranslator.Translate(stub, program, EmptyDecoded(program), TestRoles(), module));
+        }
+
+        [Fact]
+        public void RoleMapPicksTheMatchingRuntimeCopy()
+        {
+            var d = BuildProgram(new RegVmInsn { Handler = 16 }, new RegVmInsn { Handler = 240 });
+            var e = BuildProgram(new RegVmInsn { Handler = 39 }, new RegVmInsn { Handler = 71 });
+
+            Assert.Same(RegVmRoleMap.ProfileD, RegVmRoleMap.Pick(d));
+            Assert.Same(RegVmRoleMap.ProfileE, RegVmRoleMap.Pick(e));
+        }
+
+        [Fact]
+        public void ProfileEPermutesDecodedOperands()
+        {
+            var program = BuildProgram(new RegVmInsn { Handler = 33 });
+            var decoded = RegVmDecoder.Decode(program, null);
+            program.Insns[0].A = 1;
+            program.Insns[0].B = 2;
+            program.Insns[0].C = 3;
+            program.Insns[0].D = 4;
+            RegVmDecoder.DecodeControl(program, decoded, RegVmRoleMap.ProfileE, permuteOperands: true);
+
+            var insn = program.Insns[0];
+            Assert.Equal(2, insn.A);
+            Assert.Equal(4, insn.B);
+            Assert.Equal(3, insn.C);
+            Assert.Equal(1, insn.D);
         }
 
         [Fact]
@@ -101,7 +139,7 @@ namespace NETReactorSlayer.Tests
             var program = BuildProgram(new RegVmInsn { Handler = 223 });
             program.ArgKinds = new[] { 1 };
             Assert.Throws<InvalidOperationException>(() =>
-                RegVmTranslator.Translate(stub, program, EmptyDecoded(program), module));
+                RegVmTranslator.Translate(stub, program, EmptyDecoded(program), TestRoles(), module));
         }
     }
 }

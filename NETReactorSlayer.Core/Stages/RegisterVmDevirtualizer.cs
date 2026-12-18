@@ -55,6 +55,8 @@ namespace NETReactorSlayer.Core.Stages
             var assembly = context.Assembly;
             if (module == null || assembly == null || context.Options.StaticOnly)
                 return;
+            if (Environment.GetEnvironmentVariable("NE_SKIP_REGVM") == "1")
+                return;
 
             var dispatchers = module.GetTypes()
                 .Where(t => t.Fields.Any(f => f.IsStatic && IsIntPtrArray(f.FieldType)))
@@ -82,20 +84,32 @@ namespace NETReactorSlayer.Core.Stages
                 try
                 {
                     var program = programs[id];
-                    var decoded = RegVmDecoder.Decode(program);
+                    // Safety gate: jump tables whose entries point outside the instruction stream use an
+                    // encoding we have not reversed (the NE string-decrypter VM); leaving that stub intact
+                    // is safer than emitting a method that silently decrypts with the wrong key.
+                    if (program.JumpTables != null && program.JumpTables.Any(t => t != null &&
+                            t.Any(x => x < 0 || x >= program.Insns.Length)))
+                        throw new InvalidOperationException("jump-table targets outside the instruction stream.");
+                    var decoded = RegVmDecoder.Decode(program, null);
+                    var roles = RegVmRoleMap.Pick(program);
+                    if (roles == null)
+                        throw new InvalidOperationException("no known handler map covers this VM runtime copy.");
+                    RegVmDecoder.DecodeControl(program, decoded, roles, roles == RegVmRoleMap.ProfileE);
                     if (Environment.GetEnvironmentVariable("NE_DEBUG_VM") == "1")
                     {
-                        var hist = program.Insns.GroupBy(x => x.Handler).OrderBy(g => g.Key)
-                            .Select(g => $"h{g.Key}x{g.Count()}");
-                        Console.WriteLine($"vm#{id} insns={program.Insns.Length} regs={program.RegCount} longArgs={program.LongArgCount} obj={program.ObjCount} key0={program.Key0:x} key64={program.Key64:x} mask8={program.Mask8} kinds=[{string.Join(",", program.ArgKinds ?? new int[0])}] handlers: {string.Join(" ", hist)}");
+                        var hist = program.Insns.GroupBy(x => roles[x.Handler]).OrderBy(g => g.Key)
+                            .Select(g => $"{g.Key}x{g.Count()}");
+                        Console.WriteLine($"vm#{id} insns={program.Insns.Length} regs={program.RegCount} longArgs={program.LongArgCount} obj={program.ObjCount} key0={program.Key0:x} key64={program.Key64:x} mask8={program.Mask8} kinds=[{string.Join(",", program.ArgKinds ?? new int[0])}] roles: {string.Join(" ", hist)}");
                     }
-                    var body = RegVmTranslator.Translate(method, program, decoded, module);
+                    var body = RegVmTranslator.Translate(method, program, decoded, roles, module);
                     method.FreeMethodBody();
                     method.Body = body;
                     restored++;
                 }
                 catch (Exception ex)
                 {
+                    if (Environment.GetEnvironmentVariable("NE_DEBUG_VM") == "1")
+                        Console.WriteLine(ex);
                     failed.Add($"{method.FullName} vm#{id}: {ex.Message}");
                 }
             }
