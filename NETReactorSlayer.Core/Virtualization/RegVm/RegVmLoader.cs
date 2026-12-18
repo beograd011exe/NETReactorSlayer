@@ -1,0 +1,400 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using dnlib.DotNet;
+
+namespace NETReactorSlayer.Core.Virtualization.RegVm
+{
+    /// <summary>
+    ///     Dumps the NET Reactor 7.7.2 register-VM programs out of a loaded (unmodified) protected assembly.
+    ///     The loader registers one VM context object per program id in a static GCHandle table of a runtime
+    ///     type; after the type initializers have run, reflection can read every context: its encoded
+    ///     instruction stream (<c>Struct14[]</c>) and its metadata tables (constants, call sites, targets,
+    ///     jump tables, keys). Nothing here depends on the obfuscated names: types and fields are matched by
+    ///     metadata shape (dnlib gives the declaration order, reflection reads the values by the same name).
+    /// </summary>
+    internal static class RegVmLoader
+    {
+        public static Dictionary<int, RegVmProgram> Load(ModuleDef module, Assembly assembly, Action<string> log)
+        {
+            var result = new Dictionary<int, RegVmProgram>();
+            if (assembly == null)
+                return result;
+
+            try
+            {
+                RuntimeHelpers.RunModuleConstructor(assembly.ManifestModule.ModuleHandle);
+            }
+            catch
+            {
+                // a failing initializer does not prevent the VM types from being initialized below
+            }
+
+            foreach (var type in assembly.GetTypes())
+                try
+                {
+                    RuntimeHelpers.RunClassConstructor(type.TypeHandle);
+                }
+                catch
+                {
+                    // the VM loader lives in one type initializer; unrelated ones may legitimately throw
+                }
+
+            var runtimeTypes = new Dictionary<string, Type>();
+            foreach (var type in assembly.GetTypes())
+                runtimeTypes[type.FullName] = type;
+
+            foreach (var td in module.GetTypes())
+            {
+                var handleFields = td.Fields
+                    .Where(f => f.IsStatic && IsIntPtrArray(f.FieldType))
+                    .ToList();
+                if (handleFields.Count == 0)
+                    continue;
+                if (!runtimeTypes.TryGetValue(td.FullName, out var runtimeType))
+                    continue;
+
+                foreach (var hf in handleFields)
+                {
+                    var fi = runtimeType.GetField(hf.Name,
+                        BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (fi == null)
+                        continue;
+                    IntPtr[] table;
+                    try
+                    {
+                        table = fi.GetValue(null) as IntPtr[];
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+
+                    if (table == null)
+                        continue;
+
+                    for (var id = 0; id < table.Length; id++)
+                    {
+                        if (table[id] == IntPtr.Zero)
+                            continue;
+                        object context;
+                        try
+                        {
+                            var handle = GCHandle.FromIntPtr(table[id]);
+                            context = handle.IsAllocated ? handle.Target : null;
+                        }
+                        catch
+                        {
+                            continue;
+                        }
+
+                        if (context == null)
+                            continue;
+                        try
+                        {
+                            var program = Extract(module, id, context);
+                            if (program != null)
+                                result[id] = program;
+                        }
+                        catch (Exception ex)
+                        {
+                            log?.Invoke($"VM context {id} could not be dumped: {ex.Message}");
+                        }
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        private static RegVmProgram Extract(ModuleDef module, int id, object context)
+        {
+            var runtimeType = context.GetType();
+            TypeDef td = null;
+            foreach (var t in module.GetTypes())
+                if (t.FullName == runtimeType.FullName)
+                {
+                    td = t;
+                    break;
+                }
+
+            if (td == null)
+                return null;
+
+            FieldDef struct14Field = null, uintField = null, ulongField = null, int8Field = null, boolField = null;
+            FieldDef class16Field = null, class17Field = null, obj0Field = null, jaggedField = null;
+            var intFields = new List<FieldDef>();
+            var intArrays = new List<FieldDef>();
+            var enumArrays = new List<FieldDef>();
+            var objArrays = new List<FieldDef>();
+            TypeDef struct14Type = null, class16Type = null, class17Type = null;
+            var sawUlong = false;
+
+            foreach (var fd in td.Fields)
+            {
+                if (fd.IsStatic)
+                    continue;
+                var sig = fd.FieldType;
+                if (sig is SZArraySig arr)
+                {
+                    var elem = arr.Next;
+                    if (elem.ElementType == ElementType.I4)
+                    {
+                        intArrays.Add(fd);
+                        continue;
+                    }
+
+                    if (elem.ElementType == ElementType.Object)
+                    {
+                        objArrays.Add(fd);
+                        continue;
+                    }
+
+                    if (elem.ElementType == ElementType.SZArray)
+                    {
+                        jaggedField = jaggedField ?? fd;
+                        continue;
+                    }
+
+                    var etd = ResolveType(module, elem);
+                    if (etd == null)
+                        continue;
+                    if (etd.IsEnum)
+                    {
+                        enumArrays.Add(fd);
+                        continue;
+                    }
+
+                    if (etd.IsValueType)
+                    {
+                        if (struct14Field == null && IsStruct14(etd))
+                        {
+                            struct14Field = fd;
+                            struct14Type = etd;
+                        }
+
+                        continue;
+                    }
+
+                    if (class16Field == null && IsClass16(module, etd))
+                    {
+                        class16Field = fd;
+                        class16Type = etd;
+                    }
+                    else if (class17Field == null && IsClass17(module, etd))
+                    {
+                        class17Field = fd;
+                        class17Type = etd;
+                    }
+
+                    continue;
+                }
+
+                switch (sig.ElementType)
+                {
+                    case ElementType.U4: uintField = uintField ?? fd; break;
+                    case ElementType.U8: ulongField = ulongField ?? fd; sawUlong = true; break;
+                    case ElementType.I4:
+                        if (sawUlong && int8Field == null) int8Field = fd;
+                        else intFields.Add(fd);
+                        break;
+                    case ElementType.Boolean: boolField = boolField ?? fd; break;
+                }
+            }
+
+            if (struct14Field == null || intFields.Count < 4)
+                return null;
+
+            FieldInfo F(FieldDef fd) => runtimeType.GetField(fd.Name,
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+            var program = new RegVmProgram
+            {
+                Id = id,
+                RegCount = (int)F(intFields[0]).GetValue(context),
+                LongArgCount = (int)F(intFields[1]).GetValue(context),
+                ObjCount = (int)F(intFields[2]).GetValue(context),
+                ExceptionSlots = (int)F(intFields[3]).GetValue(context),
+                Key0 = uintField != null ? (uint)F(uintField).GetValue(context) : 0u,
+                Key64 = ulongField != null ? (ulong)F(ulongField).GetValue(context) : 0ul,
+                Mask8 = int8Field != null ? (int)F(int8Field).GetValue(context) : 0
+            };
+
+            if (intArrays.Count > 0)
+                program.LongArgRegs = (int[])F(intArrays[0]).GetValue(context) ?? new int[0];
+            if (intArrays.Count > 1)
+                program.ObjArgSlots = (int[])F(intArrays[1]).GetValue(context) ?? new int[0];
+            if (enumArrays.Count > 0)
+                program.ArgKinds = ToInts(F(enumArrays[0]).GetValue(context) as Array);
+            if (objArrays.Count > 0)
+                program.Constants = F(objArrays[0]).GetValue(context) as object[] ?? new object[0];
+            if (jaggedField != null)
+                program.JumpTables = F(jaggedField).GetValue(context) as int[][];
+
+            // instruction stream (Struct14[]): fields in declaration order are byte,byte,ushort,int x4,long
+            var s14 = F(struct14Field).GetValue(context) as Array;
+            if (s14 == null)
+                return null;
+            var elemType = s14.GetType().GetElementType();
+            var elemFields = struct14Type.Fields.Where(x => !x.IsStatic)
+                .Select(x => elemType.GetField(x.Name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                .ToArray();
+            if (elemFields.Any(x => x == null) || elemFields.Length < 8)
+                return null;
+
+            program.Insns = new RegVmInsn[s14.Length];
+            for (var i = 0; i < s14.Length; i++)
+            {
+                var e = s14.GetValue(i);
+                program.Insns[i] = new RegVmInsn
+                {
+                    Index = i,
+                    EncOp = (byte)elemFields[0].GetValue(e),
+                    EncKey = (byte)elemFields[1].GetValue(e),
+                    EncSum = (ushort)elemFields[2].GetValue(e),
+                    EncB = (int)elemFields[3].GetValue(e),
+                    EncD = (int)elemFields[4].GetValue(e),
+                    EncC = (int)elemFields[5].GetValue(e),
+                    EncA = (int)elemFields[6].GetValue(e),
+                    EncImm = (long)elemFields[7].GetValue(e)
+                };
+            }
+
+            if (class16Field != null && class16Type != null)
+                program.CallSites = ReadCallSites(module, context, F(class16Field), class16Type);
+            if (class17Field != null && class17Type != null)
+                program.Targets = ReadTargets(context, F(class17Field), class17Type);
+
+            return program;
+        }
+
+        private static RegVmCallSite[] ReadCallSites(ModuleDef module, object context, FieldInfo fi, TypeDef td)
+        {
+            var arr = fi.GetValue(context) as Array;
+            if (arr == null)
+                return new RegVmCallSite[0];
+            var elemType = arr.GetType().GetElementType();
+            var fields = td.Fields.Where(x => !x.IsStatic)
+                .Select(x => elemType.GetField(x.Name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                .ToArray();
+            if (fields.Any(x => x == null) || fields.Length < 4)
+                return new RegVmCallSite[0];
+
+            var sites = new RegVmCallSite[arr.Length];
+            for (var i = 0; i < arr.Length; i++)
+            {
+                var e = arr.GetValue(i);
+                sites[i] = new RegVmCallSite
+                {
+                    Target = (int)fields[0].GetValue(e),
+                    Dest = (int)fields[1].GetValue(e),
+                    ObjSlot = (int)fields[2].GetValue(e),
+                    Args = fields[3].GetValue(e) as int[] ?? new int[0]
+                };
+            }
+
+            return sites;
+        }
+
+        private static RegVmTarget[] ReadTargets(object context, FieldInfo fi, TypeDef td)
+        {
+            var arr = fi.GetValue(context) as Array;
+            if (arr == null)
+                return new RegVmTarget[0];
+            var elemType = arr.GetType().GetElementType();
+            var fields = td.Fields.Where(x => !x.IsStatic)
+                .Select(x => elemType.GetField(x.Name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                .ToArray();
+            if (fields.Any(x => x == null) || fields.Length < 4)
+                return new RegVmTarget[0];
+
+            var targets = new RegVmTarget[arr.Length];
+            for (var i = 0; i < arr.Length; i++)
+            {
+                var e = arr.GetValue(i);
+                var del = fields[0].GetValue(e) as Delegate;
+                targets[i] = new RegVmTarget
+                {
+                    WrapperName = del?.Method.Name,
+                    ReturnKind = Convert.ToInt32(fields[1].GetValue(e)),
+                    ArgCount = (int)fields[2].GetValue(e),
+                    ObjArgMask = (int)fields[3].GetValue(e)
+                };
+            }
+
+            return targets;
+        }
+
+        private static int[] ToInts(Array arr)
+        {
+            if (arr == null)
+                return new int[0];
+            var result = new int[arr.Length];
+            for (var i = 0; i < arr.Length; i++)
+                result[i] = Convert.ToInt32(arr.GetValue(i));
+            return result;
+        }
+
+        private static bool IsIntPtrArray(TypeSig sig)
+        {
+            if (!(sig is SZArraySig arr))
+                return false;
+            var e = arr.Next;
+            if (e.ElementType == ElementType.I)
+                return true;
+            return e is TypeDefOrRefSig tdr && tdr.TypeRef != null && tdr.TypeRef.Name == "IntPtr";
+        }
+
+        private static TypeDef ResolveType(ModuleDef module, TypeSig sig)
+        {
+            if (sig is TypeDefOrRefSig tdr)
+            {
+                if (tdr.TypeDef != null)
+                    return tdr.TypeDef;
+                if (tdr.TypeRef != null)
+                    return tdr.TypeRef.Resolve();
+            }
+
+            return null;
+        }
+
+        private static bool IsStruct14(TypeDef td)
+        {
+            if (td.Fields.Count != 8)
+                return false;
+            var types = td.Fields.Where(x => !x.IsStatic).Select(x => x.FieldType.ElementType).ToArray();
+            return types.Length == 8 &&
+                   types[0] == ElementType.U1 && types[1] == ElementType.U1 && types[2] == ElementType.U2 &&
+                   types[3] == ElementType.I4 && types[4] == ElementType.I4 && types[5] == ElementType.I4 &&
+                   types[6] == ElementType.I4 && types[7] == ElementType.I8;
+        }
+
+        private static bool IsClass16(ModuleDef module, TypeDef td)
+        {
+            var f = td.Fields.Where(x => !x.IsStatic).ToArray();
+            if (f.Length != 5)
+                return false;
+            return f[0].FieldType.ElementType == ElementType.I4 && f[1].FieldType.ElementType == ElementType.I4 &&
+                   f[2].FieldType.ElementType == ElementType.I4 &&
+                   f[3].FieldType is SZArraySig a && a.Next.ElementType == ElementType.I4 &&
+                   f[4].FieldType.ElementType == ElementType.I4;
+        }
+
+        private static bool IsClass17(ModuleDef module, TypeDef td)
+        {
+            var f = td.Fields.Where(x => !x.IsStatic).ToArray();
+            if (f.Length != 8)
+                return false;
+            // delegate, enum, int x4, bool x2
+            return f[0].FieldType.ElementType == ElementType.Class &&
+                   f[1].FieldType.ElementType == ElementType.ValueType &&
+                   f[2].FieldType.ElementType == ElementType.I4 && f[3].FieldType.ElementType == ElementType.I4 &&
+                   f[4].FieldType.ElementType == ElementType.I4 && f[5].FieldType.ElementType == ElementType.I4 &&
+                   f[6].FieldType.ElementType == ElementType.Boolean &&
+                   f[7].FieldType.ElementType == ElementType.Boolean;
+        }
+    }
+}

@@ -191,6 +191,9 @@ namespace NETReactorSlayer.Core
             // pass (string decryption, control flow, cleanup, renaming) sees normal method bodies.
             new CodeVirtualization(),
             new MethodDecrypter(),
+            // Runs after MethodDecrypter: the NecroBit restorer reloads the module from the original bytes,
+            // which would drop bodies translated earlier.
+            new RegisterVmDevirtualizer(),
             new ControlFlowDeobfuscator(),
             new AntiManipulationPatcher(),
             new MethodInliner(),
