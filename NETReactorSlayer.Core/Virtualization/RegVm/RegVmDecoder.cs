@@ -177,6 +177,23 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             }
         }
 
+        /// <summary>
+        /// Switch-branch target mask. Unlike a direct branch (MaskAt), the VM keys this mask on both the
+        /// instruction index and the index within the jump table (see Class28.smethod_9, case 254 kind 5).
+        /// </summary>
+        public static uint MaskAtTable(RegVmProgram p, int k, int tableIndex)
+        {
+            unchecked
+            {
+                var u64 = p.Key64;
+                var x = (uint)u64 ^ Rol32((uint)(u64 >> 32), 11);
+                x += (uint)(k * -1640531527);
+                x ^= (uint)((tableIndex + 1) * -2048144789);
+                var h = Rol32(x, (k ^ tableIndex) & 0x1F);
+                return (h ^ (h >> 16)) & (uint)p.Mask8;
+            }
+        }
+
         public static uint Rol32(uint x, int n)
         {
             n &= 31;

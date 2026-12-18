@@ -104,6 +104,18 @@ namespace NETReactorSlayer.Tests
         }
 
         [Fact]
+        public void JumpTableEntriesAreKeyedByInstructionAndTableIndex()
+        {
+            var program = BuildProgram(new RegVmInsn { Handler = 8 });
+            program.Key64 = 0xF00CDF0C4A4BA54DUL;
+            program.Mask8 = 8191;
+            int[] raw = { 3858, 3494, 3925, 3989 };
+            int[] expected = { 4546, 5129, 4579, 5115 };
+            for (var i = 0; i < raw.Length; i++)
+                Assert.Equal(expected[i], unchecked(raw[i] ^ (int)RegVmDecoder.MaskAtTable(program, 4530, i)));
+        }
+
+        [Fact]
         public void RoleMapPicksTheMatchingRuntimeCopy()
         {
             var d = BuildProgram(new RegVmInsn { Handler = 16 }, new RegVmInsn { Handler = 240 });

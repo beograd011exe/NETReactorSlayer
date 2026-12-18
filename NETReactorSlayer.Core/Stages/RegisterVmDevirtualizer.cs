@@ -84,12 +84,6 @@ namespace NETReactorSlayer.Core.Stages
                 try
                 {
                     var program = programs[id];
-                    // Safety gate: jump tables whose entries point outside the instruction stream use an
-                    // encoding we have not reversed (the NE string-decrypter VM); leaving that stub intact
-                    // is safer than emitting a method that silently decrypts with the wrong key.
-                    if (program.JumpTables != null && program.JumpTables.Any(t => t != null &&
-                            t.Any(x => x < 0 || x >= program.Insns.Length)))
-                        throw new InvalidOperationException("jump-table targets outside the instruction stream.");
                     var decoded = RegVmDecoder.Decode(program, null);
                     var roles = RegVmRoleMap.Pick(program);
                     if (roles == null)

@@ -82,14 +82,15 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                         var ti = dec.BranchTable[k];
                         if (ti >= 0 && program.JumpTables != null && ti < program.JumpTables.Length &&
                             program.JumpTables[ti] != null)
-                            foreach (var t in program.JumpTables[ti])
+                            for (var i = 0; i < program.JumpTables[ti].Length; i++)
                             {
-                                var target = t;
+                                var target = unchecked(program.JumpTables[ti][i] ^ (int)RegVmDecoder.MaskAtTable(program, k, i));
                                 if (target >= 0 && target < program.Insns.Length)
                                     targets.Add(target);
                             }
-                        if (program.Insns[k].C >= 0 && program.Insns[k].C < program.Insns.Length)
-                            targets.Add(program.Insns[k].C);
+                        // The VM's switch default is the already-incremented instruction pointer.
+                        if (k + 1 < program.Insns.Length)
+                            targets.Add(k + 1);
                     }
                     else if (dec.BranchTarget[k] >= 0)
                         targets.Add(dec.BranchTarget[k]);
@@ -115,12 +116,10 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                 Module = module, Program = program, Decoded = dec, Roles = roles, Body = body, R = r, Obj = obj,
                 Labels = labels, Descriptors = descriptors
             };
-
             for (var k = 0; k < program.Insns.Length; k++)
             {
                 if (targets.Contains(k))
                     c.Add(labels[k]);
-
                 var ins = program.Insns[k];
                 var role = roles[ins.Handler];
                 switch (role)
@@ -239,8 +238,10 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                         c.Add(Instruction.Create(OpCodes.Ldloc, obj));
                         EmitInt(c, ins.B);
                         c.Add(Instruction.Create(OpCodes.Ldelem_Ref));
-                        c.Add(Instruction.Create(OpCodes.Castclass, module.CorLibTypes.GetTypeRef("System", "Array")));
-                        c.Add(Instruction.Create(OpCodes.Ldlen));
+                        var arrayType = module.CorLibTypes.GetTypeRef("System", "Array");
+                        c.Add(Instruction.Create(OpCodes.Castclass, arrayType));
+                        c.Add(Instruction.Create(OpCodes.Callvirt, new MemberRefUser(module, "get_Length",
+                            MethodSig.CreateInstance(module.CorLibTypes.Int32), arrayType)));
                         c.Add(Instruction.Create(OpCodes.Conv_I8));
                         c.Add(Instruction.Create(OpCodes.Stelem_I8));
                         break;
@@ -691,17 +692,17 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                     break;
                 case 5:
                 {
-                    // switch on r[B] through the VM's jump table; default target is C
+                    // switch on r[B] through the VM's jump table; default continues after the switch
                     var ti = ctx.Decoded.BranchTable[k];
                     if (ti < 0 || ctx.Program.JumpTables == null || ti >= ctx.Program.JumpTables.Length ||
                         ctx.Program.JumpTables[ti] == null)
                         throw new InvalidOperationException($"VM jump table {ti} not found.");
                     var table = ctx.Program.JumpTables[ti];
-                    var defaultTarget = ins.C >= 0 && ins.C < ctx.Program.Insns.Length ? ins.C : 0;
+                    var defaultTarget = k + 1 < ctx.Program.Insns.Length ? k + 1 : 0;
                     var switchTargets = new Instruction[table.Length];
                     for (var i = 0; i < table.Length; i++)
                     {
-                        var t = table[i];
+                        var t = unchecked(table[i] ^ (int)RegVmDecoder.MaskAtTable(ctx.Program, k, i));
                         switchTargets[i] = t >= 0 && t < ctx.Program.Insns.Length
                             ? ctx.Labels[t]
                             : ctx.Labels[defaultTarget];
@@ -733,15 +734,16 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                 var imm32 = unchecked((int)ins.Imm);
                 var rev = ((n >> 3) & 1) != 0;
                 BeginStoreReg(c, ctx.R, ins.A);
+                // Class40.smethod_13 selects (reg OP imm); otherwise the VM computes (imm OP reg).
                 if (rev)
                 {
-                    c.Add(Instruction.Create(OpCodes.Ldc_I4, imm32));
                     LoadReg32(c, ctx.R, x);
+                    c.Add(Instruction.Create(OpCodes.Ldc_I4, imm32));
                 }
                 else
                 {
-                    LoadReg32(c, ctx.R, x);
                     c.Add(Instruction.Create(OpCodes.Ldc_I4, imm32));
+                    LoadReg32(c, ctx.R, x);
                 }
 
                 c.Add(Instruction.Create(BinaryOpcode(op)));
