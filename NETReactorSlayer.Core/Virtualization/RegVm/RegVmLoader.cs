@@ -408,6 +408,8 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             if (plainField != null && plainType != null)
             {
                 var plainArr = F(plainField).GetValue(context) as Array;
+                if (Environment.GetEnvironmentVariable("NE_DEBUG_VM") == "2")
+                    Console.WriteLine($"  [plain] id={id} arr={(plainArr == null ? "null" : plainArr.Length.ToString())} enc={s14.Length} type={plainType.FullName}");
                 if (plainArr != null && plainArr.Length == s14.Length)
                 {
                     var pe = plainArr.GetType().GetElementType();

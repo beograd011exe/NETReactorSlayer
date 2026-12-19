@@ -87,44 +87,71 @@ namespace NETReactorSlayer.Core.Stages
                     var decoded = RegVmDecoder.Decode(program, null);
                     if (program.PlainInsns != null)
                     {
-                        var identity = 0;
-                        var permuted = 0;
-                        for (var i = 0; i < program.Insns.Length; i++)
+                        // The plaintext semantic stream keeps operands in declaration order; the encoded stream
+                        // scrambles which operand slot holds A/B/C/D. The scramble is per protected build, so
+                        // find the permutation (semantic position -> encoded slot) that matches the plain stream.
+                        var perms = new[]
                         {
-                            var pi = program.PlainInsns[i];
-                            var ins = program.Insns[i];
-                            if (pi.A == ins.A && pi.B == ins.B && pi.C == ins.C && pi.D == ins.D)
-                                identity++;
-                            if (pi.A == ins.C && pi.B == ins.A && pi.C == ins.B && pi.D == ins.D)
-                                permuted++;
+                            new[] { 0, 1, 2, 3 }, new[] { 0, 1, 3, 2 }, new[] { 0, 2, 1, 3 }, new[] { 0, 2, 3, 1 },
+                            new[] { 0, 3, 1, 2 }, new[] { 0, 3, 2, 1 }, new[] { 1, 0, 2, 3 }, new[] { 1, 0, 3, 2 },
+                            new[] { 1, 2, 0, 3 }, new[] { 1, 2, 3, 0 }, new[] { 1, 3, 0, 2 }, new[] { 1, 3, 2, 0 },
+                            new[] { 2, 0, 1, 3 }, new[] { 2, 0, 3, 1 }, new[] { 2, 1, 0, 3 }, new[] { 2, 1, 3, 0 },
+                            new[] { 2, 3, 0, 1 }, new[] { 2, 3, 1, 0 }, new[] { 3, 0, 1, 2 }, new[] { 3, 0, 2, 1 },
+                            new[] { 3, 1, 0, 2 }, new[] { 3, 1, 2, 0 }, new[] { 3, 2, 0, 1 }, new[] { 3, 2, 1, 0 }
+                        };
+                        int[] best = null;
+                        var bestScore = -1;
+                        foreach (var perm in perms)
+                        {
+                            var score = 0;
+                            for (var i = 0; i < program.Insns.Length; i++)
+                            {
+                                var pi = program.PlainInsns[i];
+                                var ins = program.Insns[i];
+                                var e = new[] { ins.A, ins.B, ins.C, ins.D };
+                                if (pi.A == e[perm[0]] && pi.B == e[perm[1]] && pi.C == e[perm[2]] && pi.D == e[perm[3]])
+                                    score++;
+                            }
+
+                            if (score > bestScore)
+                            {
+                                bestScore = score;
+                                best = perm;
+                            }
                         }
 
-                        if (permuted > identity)
+                        if (Environment.GetEnvironmentVariable("NE_DEBUG_VM") == "2")
+                            Console.WriteLine($"  [perm {id}] best=[{string.Join(",", best)}] score={bestScore}/{program.Insns.Length}");
+                        var isIdentity = best[0] == 0 && best[1] == 1 && best[2] == 2 && best[3] == 3;
+                        if (bestScore * 2 >= program.Insns.Length && !isIdentity)
                         {
                             for (var i = 0; i < program.Insns.Length; i++)
                             {
                                 var pi = program.PlainInsns[i];
                                 var ins = program.Insns[i];
                                 ins.Op = ins.Handler = pi.Op;
-                                // newer builds read the four operand fields in a different order:
-                                // semantic A = field int_2, B = int_3, C = int_0, D = int_1.
-                                var da = ins.A;
-                                var db = ins.B;
-                                var dc = ins.C;
-                                ins.A = dc;
-                                ins.B = da;
-                                ins.C = db;
+                                var e = new[] { ins.A, ins.B, ins.C, ins.D };
+                                ins.A = e[best[0]];
+                                ins.B = e[best[1]];
+                                ins.C = e[best[2]];
+                                ins.D = e[best[3]];
                             }
                         }
                         else
                         {
-                            // older build: keep the original handler-number maps and decoded operands
+                            // Older builds (profile D/E) keep the plain stream in the same order as the encoded
+                            // stream; their opcode numbering differs from the semantic Enum1 map, so keep the
+                            // per-build handler-number maps and the decoded operands.
                             program.PlainInsns = null;
                         }
                     }
                     var roles = RegVmRoleMap.Pick(program);
                     if (roles == null)
-                        throw new InvalidOperationException("no known handler map covers this VM runtime copy.");
+                        throw new InvalidOperationException(
+                            "no known handler map covers this VM runtime copy." +
+                            (Environment.GetEnvironmentVariable("NE_DEBUG_VM") == "1"
+                                ? $" (plain={(program.PlainInsns != null)} insns={program.Insns.Length} kinds=[{string.Join(",", program.ArgKinds ?? new int[0])}])"
+                                : ""));
                     RegVmDecoder.DecodeControl(program, decoded, roles, roles == RegVmRoleMap.ProfileE);
                     if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NE_DEBUG_VM")))
                     {

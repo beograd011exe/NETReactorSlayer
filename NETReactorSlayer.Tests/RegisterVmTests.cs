@@ -181,7 +181,11 @@ namespace NETReactorSlayer.Tests
                     new RegVmExceptionFrame { HandlerKind = 2 }
                 }
             };
-            program.ExceptionRegionMap = new[] { new RegVmRegion { Start = 0, End = 3, RegionIndex = 0 } };
+            program.ExceptionRegionMap = new[]
+            {
+                new RegVmRegion { Start = 0, End = 3, RegionIndex = 0 },
+                new RegVmRegion { Start = 3, End = 5, RegionIndex = 0 }
+            };
             var decoded = EmptyDecoded(program);
             decoded.BranchKind[6] = 7;
             decoded.BranchTarget[6] = 5;

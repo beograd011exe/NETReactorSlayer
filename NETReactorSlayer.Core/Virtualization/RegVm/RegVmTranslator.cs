@@ -480,55 +480,64 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
         private static ExceptionPlan BuildExceptionPlan(RegVmProgram program, RegVmRole[] roles,
             RegVmDecoded dec, ModuleDef module, MethodDef stub)
         {
-            var catchEntry = -1;
-            var finallyEntry = -1;
+            var exEntries = new List<int>();
             var endFinally = -1;
             for (var k = 0; k < program.Insns.Length; k++)
             {
                 var ins = program.Insns[k];
                 var role = roles[ins.Handler];
                 if (role == RegVmRole.ExEntry)
-                {
-                    if (ins.Imm != 0 && catchEntry < 0)
-                        catchEntry = k;
-                    else if (ins.Imm == 0 && finallyEntry < 0)
-                        finallyEntry = k;
-                }
+                    exEntries.Add(k);
                 else if (role == RegVmRole.Branch && dec.BranchKind[k] == 7 && endFinally < 0)
-                {
                     endFinally = k;
-                }
             }
 
-            if (catchEntry < 0 && finallyEntry < 0)
+            if (exEntries.Count == 0)
                 return null;
-            if (catchEntry < 0 || finallyEntry < 0 || endFinally < 0 || catchEntry + 1 >= finallyEntry ||
-                finallyEntry + 1 >= endFinally || endFinally + 1 >= program.Insns.Length)
+            if (exEntries.Count != 2 || endFinally < 0)
                 throw new InvalidOperationException(
-                    $"unsupported VM exception layout (catch={catchEntry}, finally={finallyEntry}, end={endFinally}).");
-
+                    $"unsupported VM exception layout (entries=[{string.Join(",", exEntries)}], end={endFinally}).");
             if (program.ExceptionRegionMap == null || program.ExceptionRegions == null)
                 throw new InvalidOperationException("VM exception table is missing.");
 
-            // region that protects the try body (just before the catch entry)
-            RegVmRegion tryRegion = null;
+            // One region protects the try body (its handler list has a catch frame); the other protects the
+            // catch body and has only the finally frame. Each region ends one pc past its handler entry marker,
+            // so the ExEntry at (region.End - 1) is that region's handler entry. Which ExEntry holds imm 0/1 is
+            // not stable across protected builds.
+            RegVmRegion tryRegion = null, finallyRegion = null;
+            RegVmExceptionFrame catchFrame = null;
             foreach (var r in program.ExceptionRegionMap)
-                if (catchEntry - 1 >= r.Start && catchEntry - 1 < r.End)
-                    tryRegion = r;
-            if (tryRegion == null || tryRegion.RegionIndex < 0 ||
-                tryRegion.RegionIndex >= program.ExceptionRegions.Length)
-                throw new InvalidOperationException("VM exception region for the try body was not found.");
-
-            RegVmExceptionFrame catchFrame = null, finallyFrame = null;
-            foreach (var f in program.ExceptionRegions[tryRegion.RegionIndex])
             {
-                if (f.HandlerKind == 0 && catchFrame == null)
-                    catchFrame = f;
-                else if (f.HandlerKind != 0 && finallyFrame == null)
-                    finallyFrame = f;
+                if (r.RegionIndex < 0 || r.RegionIndex >= program.ExceptionRegions.Length)
+                    continue;
+                RegVmExceptionFrame catchF = null, finallyF = null;
+                foreach (var f in program.ExceptionRegions[r.RegionIndex])
+                {
+                    if (f.HandlerKind == 0 && catchF == null)
+                        catchF = f;
+                    else if (f.HandlerKind != 0 && finallyF == null)
+                        finallyF = f;
+                }
+                if (catchF != null && tryRegion == null)
+                {
+                    tryRegion = r;
+                    catchFrame = catchF;
+                }
+                else if (finallyF != null && finallyRegion == null)
+                {
+                    finallyRegion = r;
+                }
             }
-            if (catchFrame == null || finallyFrame == null)
-                throw new InvalidOperationException("VM exception region has no catch/finally frame pair.");
+            if (tryRegion == null || finallyRegion == null || catchFrame == null)
+                throw new InvalidOperationException("VM exception region has no catch/finally pair.");
+
+            var catchEntry = tryRegion.End - 1;
+            var finallyEntry = finallyRegion.End - 1;
+            if (!exEntries.Contains(catchEntry) || !exEntries.Contains(finallyEntry) ||
+                catchEntry + 1 >= finallyEntry || finallyEntry + 1 >= endFinally ||
+                endFinally + 1 >= program.Insns.Length)
+                throw new InvalidOperationException(
+                    $"unsupported VM exception layout (catch={catchEntry}, finally={finallyEntry}, end={endFinally}).");
 
             var catchType = ResolveCatchType(module, program, catchFrame);
             return new ExceptionPlan
