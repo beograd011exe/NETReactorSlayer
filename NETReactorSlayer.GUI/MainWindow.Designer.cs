@@ -103,6 +103,10 @@ namespace NETReactorSlayer.GUI
             this.chkRemCalls = new NETReactorSlayer.GUI.UserControls.NrsCheckBox();
             this.chkPreserveAll = new NETReactorSlayer.GUI.UserControls.NrsCheckBox();
             this.chkKeepOldMaxStack = new NETReactorSlayer.GUI.UserControls.NrsCheckBox();
+            this.chkDevirt = new NETReactorSlayer.GUI.UserControls.NrsCheckBox();
+            this.chkStaticOnly = new NETReactorSlayer.GUI.UserControls.NrsCheckBox();
+            this.chkProfile = new NETReactorSlayer.GUI.UserControls.NrsCheckBox();
+            this.chkForceRename = new NETReactorSlayer.GUI.UserControls.NrsCheckBox();
             this.panel1 = new System.Windows.Forms.Panel();
             this.llblGitHub = new System.Windows.Forms.LinkLabel();
             this.label2 = new System.Windows.Forms.Label();
@@ -249,7 +253,7 @@ namespace NETReactorSlayer.GUI
             this.pnlBase.Location = new System.Drawing.Point(30, 65);
             this.pnlBase.Name = "pnlBase";
             this.pnlBase.Padding = new System.Windows.Forms.Padding(30);
-            this.pnlBase.Size = new System.Drawing.Size(997, 526);
+            this.pnlBase.Size = new System.Drawing.Size(997, 566);
             this.pnlBase.TabIndex = 3;
             // 
             // pnlButton
@@ -441,7 +445,7 @@ namespace NETReactorSlayer.GUI
             this.pnlOptions.Location = new System.Drawing.Point(30, 30);
             this.pnlOptions.Name = "pnlOptions";
             this.pnlOptions.Padding = new System.Windows.Forms.Padding(3, 0, 0, 3);
-            this.pnlOptions.Size = new System.Drawing.Size(937, 182);
+            this.pnlOptions.Size = new System.Drawing.Size(937, 222);
             this.pnlOptions.TabIndex = 11;
             // 
             // tabelOptions
@@ -470,10 +474,14 @@ namespace NETReactorSlayer.GUI
             this.tabelOptions.Controls.Add(this.chkRemCalls, 1, 6);
             this.tabelOptions.Controls.Add(this.chkPreserveAll, 2, 6);
             this.tabelOptions.Controls.Add(this.chkKeepOldMaxStack, 0, 7);
+            this.tabelOptions.Controls.Add(this.chkDevirt, 0, 8);
+            this.tabelOptions.Controls.Add(this.chkStaticOnly, 1, 8);
+            this.tabelOptions.Controls.Add(this.chkProfile, 2, 8);
+            this.tabelOptions.Controls.Add(this.chkForceRename, 0, 9);
             this.tabelOptions.Dock = System.Windows.Forms.DockStyle.Fill;
             this.tabelOptions.Location = new System.Drawing.Point(3, 0);
             this.tabelOptions.Name = "tabelOptions";
-            this.tabelOptions.RowCount = 8;
+            this.tabelOptions.RowCount = 10;
             this.tabelOptions.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Percent, 14.28571F));
             this.tabelOptions.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Percent, 14.28571F));
             this.tabelOptions.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Percent, 14.28571F));
@@ -483,7 +491,9 @@ namespace NETReactorSlayer.GUI
             this.tabelOptions.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Percent, 14.28571F));
             this.tabelOptions.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 20F));
             this.tabelOptions.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 20F));
-            this.tabelOptions.Size = new System.Drawing.Size(934, 179);
+            this.tabelOptions.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 20F));
+            this.tabelOptions.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 20F));
+            this.tabelOptions.Size = new System.Drawing.Size(934, 219);
             this.tabelOptions.TabIndex = 3;
             // 
             // chkDumpCosturaAsm
@@ -1085,6 +1095,100 @@ namespace NETReactorSlayer.GUI
             this.chkKeepOldMaxStack.UseVisualStyleBackColor = true;
             this.chkKeepOldMaxStack.CheckedChanged += new System.EventHandler(this.CheckedChanged);
             // 
+            // chkDevirt
+            // 
+            this.chkDevirt.AutoSize = true;
+            this.chkDevirt.BorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(117)))), ((int)(((byte)(9)))), ((int)(((byte)(12)))));
+            this.chkDevirt.Checked = true;
+            this.chkDevirt.CheckState = System.Windows.Forms.CheckState.Checked;
+            this.chkDevirt.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.chkDevirt.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.chkDevirt.FillColor = System.Drawing.Color.FromArgb(((int)(((byte)(238)))), ((int)(((byte)(30)))), ((int)(((byte)(35)))));
+            this.chkDevirt.ForeColor = System.Drawing.Color.Silver;
+            this.chkDevirt.HoverBorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(238)))), ((int)(((byte)(30)))), ((int)(((byte)(35)))));
+            this.chkDevirt.HoverFillColor = System.Drawing.Color.FromArgb(((int)(((byte)(188)))), ((int)(((byte)(14)))), ((int)(((byte)(18)))));
+            this.chkDevirt.HoverForeColor = System.Drawing.Color.White;
+            this.chkDevirt.Location = new System.Drawing.Point(3, 177);
+            this.chkDevirt.Name = "chkDevirt";
+            this.chkDevirt.PressBorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(238)))), ((int)(((byte)(30)))), ((int)(((byte)(35)))));
+            this.chkDevirt.PressFillColor = System.Drawing.Color.FromArgb(((int)(((byte)(188)))), ((int)(((byte)(14)))), ((int)(((byte)(18)))));
+            this.chkDevirt.PressForeColor = System.Drawing.Color.Gray;
+            this.chkDevirt.Size = new System.Drawing.Size(305, 19);
+            this.chkDevirt.TabIndex = 18;
+            this.chkDevirt.Tag = "--devirt";
+            this.chkDevirt.Text = "Restore Virtualized Methods (VM)";
+            this.chkDevirt.UseVisualStyleBackColor = true;
+            this.chkDevirt.CheckedChanged += new System.EventHandler(this.CheckedChanged);
+            // 
+            // chkStaticOnly
+            // 
+            this.chkStaticOnly.AutoSize = true;
+            this.chkStaticOnly.BorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(117)))), ((int)(((byte)(9)))), ((int)(((byte)(12)))));
+            this.chkStaticOnly.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.chkStaticOnly.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.chkStaticOnly.FillColor = System.Drawing.Color.FromArgb(((int)(((byte)(238)))), ((int)(((byte)(30)))), ((int)(((byte)(35)))));
+            this.chkStaticOnly.ForeColor = System.Drawing.Color.Silver;
+            this.chkStaticOnly.HoverBorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(238)))), ((int)(((byte)(30)))), ((int)(((byte)(35)))));
+            this.chkStaticOnly.HoverFillColor = System.Drawing.Color.FromArgb(((int)(((byte)(188)))), ((int)(((byte)(14)))), ((int)(((byte)(18)))));
+            this.chkStaticOnly.HoverForeColor = System.Drawing.Color.White;
+            this.chkStaticOnly.Location = new System.Drawing.Point(314, 177);
+            this.chkStaticOnly.Name = "chkStaticOnly";
+            this.chkStaticOnly.PressBorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(238)))), ((int)(((byte)(30)))), ((int)(((byte)(35)))));
+            this.chkStaticOnly.PressFillColor = System.Drawing.Color.FromArgb(((int)(((byte)(188)))), ((int)(((byte)(14)))), ((int)(((byte)(18)))));
+            this.chkStaticOnly.PressForeColor = System.Drawing.Color.Gray;
+            this.chkStaticOnly.Size = new System.Drawing.Size(306, 19);
+            this.chkStaticOnly.TabIndex = 19;
+            this.chkStaticOnly.Tag = "--static-only";
+            this.chkStaticOnly.Text = "Static Only (Never Load Target)";
+            this.chkStaticOnly.UseVisualStyleBackColor = true;
+            this.chkStaticOnly.CheckedChanged += new System.EventHandler(this.CheckedChanged);
+            // 
+            // chkProfile
+            // 
+            this.chkProfile.AutoSize = true;
+            this.chkProfile.BorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(117)))), ((int)(((byte)(9)))), ((int)(((byte)(12)))));
+            this.chkProfile.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.chkProfile.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.chkProfile.FillColor = System.Drawing.Color.FromArgb(((int)(((byte)(238)))), ((int)(((byte)(30)))), ((int)(((byte)(35)))));
+            this.chkProfile.ForeColor = System.Drawing.Color.Silver;
+            this.chkProfile.HoverBorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(238)))), ((int)(((byte)(30)))), ((int)(((byte)(35)))));
+            this.chkProfile.HoverFillColor = System.Drawing.Color.FromArgb(((int)(((byte)(188)))), ((int)(((byte)(14)))), ((int)(((byte)(18)))));
+            this.chkProfile.HoverForeColor = System.Drawing.Color.White;
+            this.chkProfile.Location = new System.Drawing.Point(625, 177);
+            this.chkProfile.Name = "chkProfile";
+            this.chkProfile.PressBorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(238)))), ((int)(((byte)(30)))), ((int)(((byte)(35)))));
+            this.chkProfile.PressFillColor = System.Drawing.Color.FromArgb(((int)(((byte)(188)))), ((int)(((byte)(14)))), ((int)(((byte)(18)))));
+            this.chkProfile.PressForeColor = System.Drawing.Color.Gray;
+            this.chkProfile.Size = new System.Drawing.Size(306, 19);
+            this.chkProfile.TabIndex = 20;
+            this.chkProfile.Tag = "--profile";
+            this.chkProfile.Text = "Write Profile JSON Report";
+            this.chkProfile.UseVisualStyleBackColor = true;
+            this.chkProfile.CheckedChanged += new System.EventHandler(this.CheckedChanged);
+            // 
+            // chkForceRename
+            // 
+            this.chkForceRename.AutoSize = true;
+            this.chkForceRename.BorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(117)))), ((int)(((byte)(9)))), ((int)(((byte)(12)))));
+            this.chkForceRename.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.chkForceRename.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.chkForceRename.FillColor = System.Drawing.Color.FromArgb(((int)(((byte)(238)))), ((int)(((byte)(30)))), ((int)(((byte)(35)))));
+            this.chkForceRename.ForeColor = System.Drawing.Color.Silver;
+            this.chkForceRename.HoverBorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(238)))), ((int)(((byte)(30)))), ((int)(((byte)(35)))));
+            this.chkForceRename.HoverFillColor = System.Drawing.Color.FromArgb(((int)(((byte)(188)))), ((int)(((byte)(14)))), ((int)(((byte)(18)))));
+            this.chkForceRename.HoverForeColor = System.Drawing.Color.White;
+            this.chkForceRename.Location = new System.Drawing.Point(3, 197);
+            this.chkForceRename.Name = "chkForceRename";
+            this.chkForceRename.PressBorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(238)))), ((int)(((byte)(30)))), ((int)(((byte)(35)))));
+            this.chkForceRename.PressFillColor = System.Drawing.Color.FromArgb(((int)(((byte)(188)))), ((int)(((byte)(14)))), ((int)(((byte)(18)))));
+            this.chkForceRename.PressForeColor = System.Drawing.Color.Gray;
+            this.chkForceRename.Size = new System.Drawing.Size(305, 19);
+            this.chkForceRename.TabIndex = 21;
+            this.chkForceRename.Tag = "--force-rename";
+            this.chkForceRename.Text = "Force Rename (Ignore WPF/BAML)";
+            this.chkForceRename.UseVisualStyleBackColor = true;
+            this.chkForceRename.CheckedChanged += new System.EventHandler(this.CheckedChanged);
+            // 
             // panel1
             // 
             this.panel1.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(27)))), ((int)(((byte)(27)))), ((int)(((byte)(27)))));
@@ -1097,7 +1201,7 @@ namespace NETReactorSlayer.GUI
             this.panel1.Controls.Add(this.lblAuthor);
             this.panel1.Controls.Add(this.label1);
             this.panel1.Dock = System.Windows.Forms.DockStyle.Bottom;
-            this.panel1.Location = new System.Drawing.Point(30, 591);
+            this.panel1.Location = new System.Drawing.Point(30, 631);
             this.panel1.Name = "panel1";
             this.panel1.Padding = new System.Windows.Forms.Padding(5, 10, 5, 0);
             this.panel1.Size = new System.Drawing.Size(997, 40);
@@ -1277,7 +1381,7 @@ namespace NETReactorSlayer.GUI
             this.AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             this.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(27)))), ((int)(((byte)(27)))), ((int)(((byte)(27)))));
-            this.ClientSize = new System.Drawing.Size(1057, 631);
+            this.ClientSize = new System.Drawing.Size(1057, 671);
             this.Controls.Add(this.pnlBase);
             this.Controls.Add(this.pnlHeader);
             this.Controls.Add(this.panel1);
@@ -1338,6 +1442,10 @@ namespace NETReactorSlayer.GUI
         private NrsCheckBox chkPatchAntiTD;
         private NrsCheckBox chkPreserveAll;
         private NrsCheckBox chkKeepOldMaxStack;
+        private NrsCheckBox chkDevirt;
+        private NrsCheckBox chkStaticOnly;
+        private NrsCheckBox chkProfile;
+        private NrsCheckBox chkForceRename;
         private Panel pnlInput;
         private Panel pnlSeparator;
         private PictureBox picExit;

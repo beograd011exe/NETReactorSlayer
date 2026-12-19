@@ -486,7 +486,7 @@ namespace NETReactorSlayer.GUI
                 chkPreserveAll.Checked = false;
 
             if ((from x in tabelOptions.Controls.OfType<NrsCheckBox>()
-                    where x.Name != "chkSelectUnSelectAll"
+                    where IsSelectAllManaged(x)
                     select x).Any(control => !control.Checked))
             {
                 _return = true;
@@ -499,6 +499,13 @@ namespace NETReactorSlayer.GUI
             chkSelectUnSelectAll.Checked = true;
             _return = false;
         }
+
+        // Static-only and the profile report are not pipeline stages: "Select All" must not toggle them on,
+        // because static-only disables the dynamic VM/NecroBit recovery.
+        private static bool IsSelectAllManaged(NrsCheckBox control) =>
+            control.Name != "chkSelectUnSelectAll" &&
+            control.Name != "chkStaticOnly" &&
+            control.Name != "chkProfile";
 
         private void chkSelectUnSelectAll_CheckedChanged(object sender, EventArgs e)
         {
@@ -526,7 +533,7 @@ namespace NETReactorSlayer.GUI
             }
 
             foreach (var control in (from x in tabelOptions.Controls.OfType<NrsCheckBox>()
-                         where x.Name != "chkSelectUnSelectAll"
+                         where IsSelectAllManaged(x)
                          select x).Where(control => control.Checked != @checked))
             {
                 _return = true;

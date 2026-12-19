@@ -249,7 +249,7 @@ By default the slayer loads the target assembly for dynamic fallbacks: dumping r
 
 ## Usage (GUI)
 
-`NETReactorSlayer.GUI` provides a Windows GUI over the same core and options (drag & drop an assembly, toggle stages, start deobfuscation).
+`NETReactorSlayer.GUI` provides a Windows GUI over the same core and options: drag & drop an assembly, toggle the pipeline stages and start deobfuscation. All CLI switches are exposed as checkboxes, including the devirtualizer (`--devirt`), `--static-only`, `--force-rename` and the profile report (`--profile`, writes `<name>_profile.json` next to the input). The GUI runs the matching CLI (`NETReactorSlayer.CLI.exe` / `NETReactorSlayer-x64.CLI.exe`) from its own folder and streams its log, including the version/protection profile summary.
 
 ---
 
