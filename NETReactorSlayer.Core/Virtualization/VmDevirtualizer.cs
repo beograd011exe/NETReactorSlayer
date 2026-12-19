@@ -103,13 +103,6 @@ namespace NETReactorSlayer.Core.Virtualization
                 Push(null);
             }
 
-            void Compare(OpCode opCode)
-            {
-                Pop();
-                Pop();
-                Emit(opCode);
-            }
-
             void ComparePush(OpCode opCode)
             {
                 Pop();

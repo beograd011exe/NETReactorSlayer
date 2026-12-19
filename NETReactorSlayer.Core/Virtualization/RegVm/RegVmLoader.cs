@@ -230,7 +230,7 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             FieldDef struct14Field = null, uintField = null, ulongField = null, int8Field = null, boolField = null;
             FieldDef plainField = null;
             FieldDef class16Field = null, class17Field = null, class27Field = null, class41Field = null;
-            FieldDef obj0Field = null, jaggedField = null;
+            FieldDef jaggedField = null;
             FieldDef frameArrayField = null, exceptionTableField = null;
             TypeDef frameType = null, exceptionTableType = null;
             var intFields = new List<FieldDef>();
