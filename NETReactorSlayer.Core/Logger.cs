@@ -127,11 +127,11 @@ namespace NETReactorSlayer.Core
             Console.WriteLine("  NETReactorSlayer++ (based on .NET Reactor Slayer by CS-RET)");
             Console.Write("  Website: ");
             Console.ForegroundColor = ConsoleColor.DarkCyan;
-            Console.WriteLine("www.CodeStrikers.org  |  github.com/beograd011exe/NETReactorSlayer");
+            Console.WriteLine("www.CodeStrikers.org  |  github.com/beograd011exe/NETReactorSlayerPlusPlus");
             Console.ForegroundColor = ConsoleColor.White;
             Console.Write("  Latest version on Github: ");
             Console.ForegroundColor = ConsoleColor.DarkCyan;
-            Console.WriteLine("https://github.com/beograd011exe/NETReactorSlayer");
+            Console.WriteLine("https://github.com/beograd011exe/NETReactorSlayerPlusPlus");
             Console.ForegroundColor = ConsoleColor.White;
             Console.Write("  Version: ");
             Console.ForegroundColor = ConsoleColor.DarkCyan;

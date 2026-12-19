@@ -1,7 +1,7 @@
 # CHANGELOG
 All releases are documented in this file.
 
-## [v7.0.0.0 — NETReactorSlayer++](https://github.com/beograd011exe/NETReactorSlayer/compare/v6.0.0.0...v7.0.0.0)
+## [v7.0.0.0 — NETReactorSlayer++](https://github.com/beograd011exe/NETReactorSlayerPlusPlus/compare/v6.0.0.0...v7.0.0.0)
 > December 19, 2026
 ### :sparkles: New:
 - Renamed the project to **NETReactorSlayer++** (binaries: `NETReactorSlayer++.CLI.exe`, `NETReactorSlayer++-x64.CLI.exe`, `NETReactorSlayer++.exe` GUI).

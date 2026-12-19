@@ -378,7 +378,7 @@ namespace NETReactorSlayer.GUI
                     if (MsgBox.Show("A new version is available. Would you like to download it?",
                             "NETReactorSlayer++",
                             MsgBox.MsgButtons.YesNoCancel, MsgBox.MsgIcon.Question, this) == DialogResult.Yes)
-                        Process.Start("https://github.com/beograd011exe/NETReactorSlayer/releases/latest");
+                        Process.Start("https://github.com/beograd011exe/NETReactorSlayerPlusPlus/releases/latest");
                 }
                 catch { }
             };
@@ -557,7 +557,7 @@ Version: {lblVersion.Text}
 Description: An open source (GPLv3) deobfuscator and unpacker for Eziriz .NET Reactor (enhanced fork)
 Author: SychicBoy
 Company: CS-RET
-Website: github.com/beograd011exe/NETReactorSlayer", "About NETReactorSlayer++", MsgBox.MsgButtons.Ok, MsgBox.MsgIcon.Info, this);
+Website: github.com/beograd011exe/NETReactorSlayerPlusPlus", "About NETReactorSlayer++", MsgBox.MsgButtons.Ok, MsgBox.MsgIcon.Info, this);
 
         private async void toolStripMenuItem6_Click(object sender, EventArgs e)
         {
@@ -571,7 +571,7 @@ Website: github.com/beograd011exe/NETReactorSlayer", "About NETReactorSlayer++",
                     if (MsgBox.Show("A new version is available. Would you like to download it?",
                             "NETReactorSlayer++",
                             MsgBox.MsgButtons.YesNoCancel, MsgBox.MsgIcon.Question, this) == DialogResult.Yes)
-                        Process.Start("https://github.com/beograd011exe/NETReactorSlayer/releases/latest");
+                        Process.Start("https://github.com/beograd011exe/NETReactorSlayerPlusPlus/releases/latest");
                 }
             }
             catch (Exception exception)
@@ -585,7 +585,7 @@ Website: github.com/beograd011exe/NETReactorSlayer", "About NETReactorSlayer++",
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             var client = new HttpClient();
             var response =
-                await client.GetAsync("https://github.com/beograd011exe/NETReactorSlayer/releases/latest");
+                await client.GetAsync("https://github.com/beograd011exe/NETReactorSlayerPlusPlus/releases/latest");
             response.EnsureSuccessStatusCode();
             var responseUri = response.RequestMessage.RequestUri.ToString();
             response.Dispose();
