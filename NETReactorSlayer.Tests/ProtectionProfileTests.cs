@@ -39,6 +39,7 @@ namespace NETReactorSlayer.Tests
         {
             Assert.Equal("7.7.2", new ProtectionProfile { RegisterVmDetected = true }.ReactorVersion);
             Assert.Equal("7.x", new ProtectionProfile { NecroBitGeneration = "7.x body table" }.ReactorVersion);
+            Assert.Equal("6.x", new ProtectionProfile { NecroBitGeneration = "legacy native" }.ReactorVersion);
             Assert.Equal("6.x", new ProtectionProfile { StackVmDetected = true }.ReactorVersion);
             Assert.Equal("unknown", new ProtectionProfile().ReactorVersion);
         }

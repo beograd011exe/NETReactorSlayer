@@ -78,7 +78,7 @@ namespace NETReactorSlayer.Core.Profiling
                     return "7.7.2";
                 if (NecroBitGeneration == "7.x body table")
                     return "7.x";
-                if (StackVmDetected)
+                if (NecroBitGeneration == "legacy native" || StackVmDetected)
                     return "6.x";
                 return "unknown";
             }
