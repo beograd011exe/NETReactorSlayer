@@ -13,6 +13,8 @@
     along with NETReactorSlayer.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+using NETReactorSlayer.Core.Profiling;
+
 namespace NETReactorSlayer.Core.Abstractions
 {
     public interface IInfo
@@ -20,5 +22,6 @@ namespace NETReactorSlayer.Core.Abstractions
         bool NativeStub { get; set; }
         bool NecroBit { get; set; }
         bool UsesReflection { get; set; }
+        ProtectionProfile Profile { get; }
     }
 }

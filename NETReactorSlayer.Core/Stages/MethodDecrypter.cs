@@ -46,6 +46,9 @@ namespace NETReactorSlayer.Core.Stages
                     throw new InvalidOperationException();
 
                 Context.Info.NecroBit = true;
+                Context.Info.Profile.NecroBitDetected = true;
+                Context.Info.Profile.NecroBitGeneration = _necroBit77 ? "7.x body table" : "legacy native";
+                Context.Info.Profile.NecroBitBodiesRestored = _restoredBodies;
                 Cleaner.AddResourceToBeRemoved(_encryptedResource.EmbeddedResource);
                 Cleaner.AddCallToBeRemoved(_encryptedResource.DecrypterMethod);
                 // Used to print the module's total method count here, which proved nothing.
@@ -613,6 +616,7 @@ namespace NETReactorSlayer.Core.Stages
                 using (Context.Module)
                     Context.Module = Context.AssemblyModule.Reload(
                         Context.ModuleBytes, CreateDumpedMethodsRestorer(dumpedMethods), null);
+                _necroBit77 = true;
                 return true;
             }
             catch
@@ -631,6 +635,7 @@ namespace NETReactorSlayer.Core.Stages
 
         private bool _loaderRan;
         private bool _loaderFailed;
+        private bool _necroBit77;
 
         // NET Reactor only assembles an exception-handler method's handler table in memory, at load time, so it is
         // not in the static resource. Running the protected module's initializer lets NE's loader build it, after

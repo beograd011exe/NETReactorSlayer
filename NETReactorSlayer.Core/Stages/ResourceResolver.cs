@@ -46,6 +46,7 @@ namespace NETReactorSlayer.Core.Stages
                     Cleaner.AddCallToBeRemoved(_encryptedResource.DecrypterMethod);
                     Cleaner.AddTypeToBeRemoved(_encryptedResource.DecrypterMethod.DeclaringType);
                     Cleaner.AddResourceToBeRemoved(_encryptedResource.EmbeddedResource);
+                    Context.Info.Profile.ResourceEncryption = true;
                     Context.Logger.Info("Assembly resources decrypted");
                 }
             }

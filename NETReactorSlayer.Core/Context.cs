@@ -44,6 +44,7 @@ namespace NETReactorSlayer.Core
             }
 
             Logger.Info($"{Options.Stages.Count} stages enabled...");
+            var originalPath = Options.SourcePath;
 
             try
             {
@@ -84,8 +85,31 @@ namespace NETReactorSlayer.Core
             }
 
             Info.UsesReflection = LoadAssembly();
+            FillProfile(originalPath);
 
             return true;
+        }
+
+        private void FillProfile(string originalPath)
+        {
+            try
+            {
+                var profile = Info.Profile;
+                profile.TargetPath = originalPath;
+                profile.TargetFileName = Path.GetFileName(originalPath);
+                profile.StaticOnly = Options.StaticOnly;
+                profile.NativeStub = Info.NativeStub;
+                if (File.Exists(originalPath))
+                {
+                    var bytes = File.ReadAllBytes(originalPath);
+                    profile.TargetSize = bytes.LongLength;
+                    profile.FillTargetHash(bytes);
+                }
+            }
+            catch
+            {
+                // profiling is best-effort and must never break loading
+            }
         }
 
         public bool Save()

@@ -125,6 +125,15 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
         ArrayGetObj       // obj[A] = ((Array)obj[B]).GetValue((int)r[C])
     }
 
+    /// <summary>A versioned description of one register-VM runtime copy (handler map or semantic opcode map).</summary>
+    internal sealed class RegVmProfile
+    {
+        public string Kind;     // "semantic", "copyD", "copyE"
+        public string Label;    // human readable description
+        public bool Semantic;   // true when roles are keyed by the plaintext semantic opcode stream
+        public RegVmRole[] Roles;
+    }
+
     internal static class RegVmRoleMap
     {
         /// <summary>Handler numbers of the runtime copy embedded in the profile-D sample (slay_D).</summary>
@@ -157,11 +166,31 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
 
         public static readonly RegVmRole[][] All = { ProfileD, ProfileE };
 
+        /// <summary>Versioned profile descriptors for the handler-number maps (older runtime copies).</summary>
+        public static readonly RegVmProfile ProfileDInfo = new RegVmProfile
+        {
+            Kind = "copyD", Label = "NET Reactor 7.7.2 register VM (runtime copy D, handler-number map)",
+            Semantic = false, Roles = ProfileD
+        };
+
+        public static readonly RegVmProfile ProfileEInfo = new RegVmProfile
+        {
+            Kind = "copyE", Label = "NET Reactor 7.7.2 register VM (runtime copy E, handler-number map)",
+            Semantic = false, Roles = ProfileE
+        };
+
         /// <summary>
         ///     Role map keyed by the semantic <c>Enum1</c> opcode value from the plaintext instruction stream.
         ///     Unlike the per-build handler numbers this mapping is stable across protected builds.
         /// </summary>
         public static readonly RegVmRole[] Semantic = BuildSemantic();
+
+        /// <summary>Versioned profile descriptor for the 7.7.2 semantic opcode map (plaintext instruction stream).</summary>
+        public static readonly RegVmProfile SemanticInfo = new RegVmProfile
+        {
+            Kind = "semantic", Label = "NET Reactor 7.7.2 register VM (semantic opcodes)",
+            Semantic = true, Roles = Semantic
+        };
 
         private static RegVmRole[] BuildSemantic()
         {
@@ -199,7 +228,8 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             return map;
         }
 
-        public static RegVmRole[] Pick(RegVmProgram program)
+        /// <summary>Returns the versioned profile that covers every handler of the program, or null.</summary>
+        public static RegVmProfile Match(RegVmProgram program)
         {
             if (program.PlainInsns != null)
             {
@@ -212,25 +242,27 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                     }
 
                 if (ok)
-                    return Semantic;
+                    return SemanticInfo;
             }
 
-            foreach (var map in All)
+            foreach (var profile in new[] { ProfileDInfo, ProfileEInfo })
             {
                 var ok = true;
                 foreach (var insn in program.Insns)
-                    if (map[insn.Handler] == RegVmRole.None)
+                    if (profile.Roles[insn.Handler] == RegVmRole.None)
                     {
                         ok = false;
                         break;
                     }
 
                 if (ok)
-                    return map;
+                    return profile;
             }
 
             return null;
         }
+
+        public static RegVmRole[] Pick(RegVmProgram program) => Match(program)?.Roles;
     }
 
     internal sealed class RegVmPlainInsn

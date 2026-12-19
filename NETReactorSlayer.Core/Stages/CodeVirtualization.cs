@@ -100,6 +100,8 @@ namespace NETReactorSlayer.Core.Stages
                 Context.Logger.Info($"{restored} virtualized method(s) devirtualized.");
             RestoredMethods = restored;
             FailedMethods = failed.Count;
+            Context.Info.Profile.StackVmDetected = true;
+            Context.Info.Profile.StackVmMethodsRestored = restored;
             if (failed.Count > 0)
             {
                 Context.Logger.Warn($"{failed.Count} virtualized method(s) could not be devirtualized:");

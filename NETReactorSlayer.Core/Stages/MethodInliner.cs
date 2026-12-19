@@ -72,6 +72,7 @@ namespace NETReactorSlayer.Core.Stages
             foreach (var method in proxies)
                 method.DeclaringType.Remove(method);
             InlinedMethods += count;
+            context.Info.Profile.MethodsInlined += (int)count;
         }
 
         private static bool IsInlineMethod(MethodDef method, out List<Instruction> instructions)

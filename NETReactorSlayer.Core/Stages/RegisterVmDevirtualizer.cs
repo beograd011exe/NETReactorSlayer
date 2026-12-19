@@ -71,6 +71,9 @@ namespace NETReactorSlayer.Core.Stages
             var dispatcherSet = new HashSet<TypeDef>(dispatchers);
             var restored = 0;
             var failed = new List<string>();
+            var profile = context.Info.Profile;
+            profile.RegisterVmDetected = true;
+            profile.RegisterVmPrograms = programs.Count;
 
             foreach (var type in module.GetTypes())
             foreach (var method in type.Methods.ToList())
@@ -85,6 +88,7 @@ namespace NETReactorSlayer.Core.Stages
                 {
                     var program = programs[id];
                     var decoded = RegVmDecoder.Decode(program, null);
+                    string operandOrder = null;
                     if (program.PlainInsns != null)
                     {
                         // The plaintext semantic stream keeps operands in declaration order; the encoded stream
@@ -125,6 +129,7 @@ namespace NETReactorSlayer.Core.Stages
                         var isIdentity = best[0] == 0 && best[1] == 1 && best[2] == 2 && best[3] == 3;
                         if (bestScore * 2 >= program.Insns.Length && !isIdentity)
                         {
+                            operandOrder = string.Concat(best.Select(b => "ABCD"[b]));
                             for (var i = 0; i < program.Insns.Length; i++)
                             {
                                 var pi = program.PlainInsns[i];
@@ -145,13 +150,24 @@ namespace NETReactorSlayer.Core.Stages
                             program.PlainInsns = null;
                         }
                     }
-                    var roles = RegVmRoleMap.Pick(program);
-                    if (roles == null)
+                    var vmProfile = RegVmRoleMap.Match(program);
+                    if (vmProfile == null)
                         throw new InvalidOperationException(
                             "no known handler map covers this VM runtime copy." +
                             (Environment.GetEnvironmentVariable("NE_DEBUG_VM") == "1"
                                 ? $" (plain={(program.PlainInsns != null)} insns={program.Insns.Length} kinds=[{string.Join(",", program.ArgKinds ?? new int[0])}])"
                                 : ""));
+                    var roles = vmProfile.Roles;
+                    if (vmProfile.Semantic)
+                    {
+                        profile.RegisterVmKind = "semantic";
+                        if (operandOrder != null)
+                            profile.RegisterVmOperandOrder = operandOrder;
+                    }
+                    else
+                    {
+                        profile.RegisterVmKind = vmProfile.Kind;
+                    }
                     RegVmDecoder.DecodeControl(program, decoded, roles, roles == RegVmRoleMap.ProfileE);
                     if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NE_DEBUG_VM")))
                     {
@@ -210,6 +226,10 @@ namespace NETReactorSlayer.Core.Stages
 
             RestoredMethods = restored;
             FailedMethods = failed.Count;
+            profile.RegisterVmMethodsRestored = restored;
+            profile.RegisterVmMethodsFailed = failed.Count;
+            if (profile.RegisterVmKind == null && profile.RegisterVmDetected)
+                profile.RegisterVmKind = "unknown";
             if (restored > 0)
                 context.Logger.Info($"{restored} virtualized method(s) devirtualized (7.7.2 register VM).");
             if (failed.Count > 0)

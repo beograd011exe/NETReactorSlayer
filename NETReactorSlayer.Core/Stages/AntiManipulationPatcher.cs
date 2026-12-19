@@ -41,6 +41,8 @@ namespace NETReactorSlayer.Core.Stages
                 Cleaner.AddCallToBeRemoved(method);
             }
 
+            Context.Info.Profile.AntiTamper = antiTamper;
+            Context.Info.Profile.AntiDebug = antiDebugger;
             if (!antiTamper)
                 Context.Logger.Warn("Couldn't find anti tamper method.");
             if (!antiDebugger)
@@ -65,7 +67,10 @@ namespace NETReactorSlayer.Core.Stages
         {
             var count = NeutraliseRsaVerify(Context.Module);
             if (count > 0)
+            {
+                Context.Info.Profile.RsaSignatureCheck = true;
                 Context.Logger.Info($"{count} RSA signature check(s) neutralised.");
+            }
         }
 
         private static readonly string[] VerifyMethodNames = { "VerifyHash", "VerifyData", "VerifySignature" };
@@ -138,8 +143,11 @@ namespace NETReactorSlayer.Core.Stages
                 }
 
                 if (initializers.Count > 0)
+                {
+                    Context.Info.Profile.NativeInitializers += initializers.Count;
                     Context.Logger.Info(
                         $"{initializers.Count} Native-code initializer(s) neutralised in {runtimeType.Name}.");
+                }
             }
 
             return true;

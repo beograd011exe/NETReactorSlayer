@@ -14,6 +14,7 @@
 */
 
 using NETReactorSlayer.Core.Abstractions;
+using NETReactorSlayer.Core.Profiling;
 
 namespace NETReactorSlayer.Core
 {
@@ -22,5 +23,6 @@ namespace NETReactorSlayer.Core
         public bool NativeStub { get; set; }
         public bool NecroBit { get; set; }
         public bool UsesReflection { get; set; }
+        public ProtectionProfile Profile { get; } = new ProtectionProfile();
     }
 }

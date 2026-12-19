@@ -84,6 +84,8 @@ namespace NETReactorSlayer.Core.Stages
                 }
                 catch { }
 
+            if (count > 0 || normalized > 0 || folded > 0 || cflowRounds > 0)
+                Context.Info.Profile.ControlFlowObfuscation = true;
             if (normalized > 0)
                 Context.Logger.Info(normalized + " Address-taken state locals normalised.");
 

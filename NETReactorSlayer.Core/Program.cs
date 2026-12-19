@@ -133,7 +133,29 @@ namespace NETReactorSlayer.Core
                         $"Code virtualization present: {CodeVirtualization.RestoredMethods} virtualized method(s) were restored.");
             }
 
+            WriteProfileReport(context);
             return context.Save();
+        }
+
+        /// <summary>
+        ///     Logs the detected version / protection profile and, when <c>--profile</c> was given, writes the
+        ///     JSON report. Best-effort: profiling must never fail the run.
+        /// </summary>
+        private static void WriteProfileReport(IContext context)
+        {
+            try
+            {
+                var profile = context.Info.Profile;
+                context.Logger.Info("Target profile: " + profile.Describe());
+                if (!context.Options.Profile || string.IsNullOrEmpty(context.Options.ProfilePath))
+                    return;
+                File.WriteAllText(context.Options.ProfilePath, profile.ToJson());
+                context.Logger.Info("Profile report saved to: " + context.Options.ProfilePath);
+            }
+            catch (Exception ex)
+            {
+                context.Logger.Warn($"Couldn't write profile report ({ex.GetType().Name}): {ex.Message}");
+            }
         }
 
         // Inventory the methods whose bodies are still virtualized (thin stubs into NE's VM dispatcher), so the

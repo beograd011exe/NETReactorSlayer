@@ -54,6 +54,26 @@ namespace NETReactorSlayer.Core
                     continue;
                 }
 
+                // "--profile" enables the JSON profile report; it takes an optional output path.
+                if (key == "--profile")
+                {
+                    Profile = true;
+                    if (i + 1 < args.Count && !args[i + 1].StartsWith("--"))
+                    {
+                        if (bool.TryParse(args[i + 1], out var profileOn))
+                        {
+                            Profile = profileOn;
+                            i++;
+                        }
+                        else
+                        {
+                            ProfilePath = args[++i];
+                        }
+                    }
+
+                    continue;
+                }
+
                 // Every other switch is a BOOL whose value is optional: a bare flag means True.
                 var flag = true;
                 if (i + 1 < args.Count && bool.TryParse(args[i + 1], out var parsed))
@@ -118,6 +138,8 @@ namespace NETReactorSlayer.Core
             SourceDir = Path.GetDirectoryName(path);
             DestPath = Path.Combine(SourceDir, $"{SourceFileName}_Slayed{SourceFileExt}");
             DestFileName = $"{SourceFileName}_Slayed{SourceFileExt}";
+            if (Profile && string.IsNullOrEmpty(ProfilePath))
+                ProfilePath = Path.Combine(SourceDir, $"{SourceFileName}_profile.json");
         }
 
         private static RenamerFlags ParseRenamerFlags(string chars)
@@ -172,6 +194,8 @@ namespace NETReactorSlayer.Core
         public bool RenameShort { get; set; }
         public bool ForceRename { get; set; }
         public bool StaticOnly { get; set; }
+        public bool Profile { get; set; }
+        public string ProfilePath { get; set; }
         public List<string> UnknownArguments { get; } = new();
 
         public RenamerFlags RenamerFlags { get; set; } =

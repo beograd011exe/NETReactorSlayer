@@ -47,6 +47,8 @@ namespace NETReactorSlayer.Core.Stages
 
                 if (count > 0)
                 {
+                    Context.Info.Profile.ProxyCalls = true;
+                    Context.Info.Profile.ProxyCallsFixed = (int)count;
                     Context.Logger.Info(count + " Proxied calls fixed.");
                     Cleaner.AddMethodToBeRemoved(_encryptedResource.DecrypterMethod);
                     Cleaner.AddResourceToBeRemoved(_encryptedResource.EmbeddedResource);

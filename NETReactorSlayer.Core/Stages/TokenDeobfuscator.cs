@@ -88,6 +88,7 @@ namespace NETReactorSlayer.Core.Stages
             else
             {
                 Cleaner.AddTypeToBeRemoved(typeDef);
+                context.Info.Profile.TokenObfuscation = true;
                 context.Logger.Info($"{(int)count} Metadata tokens deobfuscated.");
             }
         }

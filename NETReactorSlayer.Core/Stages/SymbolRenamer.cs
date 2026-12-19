@@ -35,6 +35,7 @@ namespace NETReactorSlayer.Core.Stages
                 return;
             }
 
+            context.Info.Profile.Renaming = true;
             context.Logger.Info("Renaming obfuscated symbols...");
             var deobfuscator =
                 new DeobfuscatorInfo(context.Module, context.Options.RenameShort).CreateDeobfuscator();

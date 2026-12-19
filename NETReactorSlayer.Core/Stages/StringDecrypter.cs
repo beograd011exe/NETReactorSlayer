@@ -66,7 +66,11 @@ namespace NETReactorSlayer.Core.Stages
 
 
                 if (count > 0)
+                {
+                    Context.Info.Profile.StringEncryption = true;
+                    Context.Info.Profile.StringsDecrypted = (int)count;
                     Context.Logger.Info(count + " Strings decrypted.");
+                }
                 else
                     Context.Logger.Warn("Couldn't find any encrypted string.");
             }

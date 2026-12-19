@@ -48,6 +48,8 @@ namespace NETReactorSlayer.Core.Abstractions
         bool RenameShort { get; set; }
         bool ForceRename { get; set; }
         bool StaticOnly { get; set; }
+        bool Profile { get; set; }
+        string ProfilePath { get; set; }
         List<string> UnknownArguments { get; }
         RenamerFlags RenamerFlags { get; set; }
         List<IStage> Stages { get; }
