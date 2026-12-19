@@ -1,18 +1,22 @@
 # CHANGELOG
 All releases are documented in this file.
 
-## [Unreleased — fixed12-port](https://github.com/SychicBoy/NETReactorSlayer/compare/master...fixed12-port)
+## [v7.0.0.0 — NETReactorSlayer++](https://github.com/beograd011exe/NETReactorSlayer/compare/v6.0.0.0...v7.0.0.0)
+> December 19, 2026
 ### :sparkles: New:
+- Renamed the project to **NETReactorSlayer++** (binaries: `NETReactorSlayer++.CLI.exe`, `NETReactorSlayer++-x64.CLI.exe`, `NETReactorSlayer++.exe` GUI).
 - .NET Reactor 7.7.2 register-VM devirtualizer: per-build randomized handler numbers, semantic opcode stream, per-build operand scrambling, byref/out and generic arguments, 64-bit/double ALU, switch jump tables, call-site/callback targets, and structured `try`/`catch`/`finally` (`ExEntry`, kind-7 `endfinally`).
 - NecroBit 7.x body-table restore, including exception-handler methods recovered dynamically from the loaded module.
 - RSA/DSA signature anti-tamper neutralisation (wrappers for `VerifyHash` / `VerifyData` / `VerifySignature`).
 - Version / protection profiling: one-line target profile summary and `--profile [FILE]` JSON report; versioned VM profiles (`semantic`, `copyD`, `copyE`).
 - `--static-only` mode (never load or execute the target), `--force-rename`, `--keep-max-stack`, `--preserve-all`.
+- GUI parity with every CLI option (devirtualizer, static-only, force-rename, profile report).
 - Multi-target builds (`net48`, `netcoreapp3.1`, `net6.0`) and an xUnit test suite (73 tests).
 ### :wrench: Changes:
 - Iterative control-flow flattening cleanup (de4dot blocks + state/constant folding to a fixpoint).
 - Dynamic string decryption with chained key folding and stack-trace patching.
 - Verifier-clean devirtualized IL (return casts, int32 shift counts).
+- ASCII logo now reports supported .NET Reactor versions 6.0 – 7.7.2.
 
 ## [v6.0.0.0](https://github.com/SychicBoy/NETReactorSlayer/compare/v6.0.0.0..v5.0.0.0)
 > October 6, 2022

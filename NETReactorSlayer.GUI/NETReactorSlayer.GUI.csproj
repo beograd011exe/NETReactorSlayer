@@ -7,7 +7,7 @@
     <TargetFrameworks>net48</TargetFrameworks>
     <OutputPath>..\bin\$(Configuration)\</OutputPath>
     <OutputType>WinExe</OutputType>
-    <AssemblyName>NETReactorSlayer</AssemblyName>
+    <AssemblyName>NETReactorSlayer++</AssemblyName>
     <ApplicationIcon>Icon.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>

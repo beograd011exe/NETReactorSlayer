@@ -1,13 +1,13 @@
 <p align="center">
-  <img alt="NETReactorSlayer Logo" src="./Images/Logo-Dark.png#gh-dark-mode-only" width="1000" />
-   <img alt="NETReactorSlayer Logo" src="./Images/Logo-Light.png#gh-light-mode-only" width="1000" />
+  <img alt="NETReactorSlayer++ Logo" src="./Images/Logo-Dark.png#gh-dark-mode-only" width="1000" />
+   <img alt="NETReactorSlayer++ Logo" src="./Images/Logo-Light.png#gh-light-mode-only" width="1000" />
 </p>
 
-# .NETReactorSlayer <br /> <a href="https://github.com/SychicBoy/NETReactorSlayer/actions"> <img src="https://github.com/SychicBoy/NETReactorSlayer/actions/workflows/build.yml/badge.svg"></img> <a href="https://github.com/SychicBoy/NETReactorSlayer/actions"> <img src="https://github.com/SychicBoy/NETReactorSlayer/actions/workflows/codeql-analysis.yml/badge.svg"></img> </a> </a> <a href="https://github.com/SychicBoy/NETReactorSlayer/releases/latest"> <img src="https://img.shields.io/github/v/release/SychicBoy/NETReactorSlayer"></img> </a> <a href="#"> <img src="https://img.shields.io/github/downloads/SychicBoy/NETReactorSlayer/total"></img> </a> <a href="#license"> <img src="https://img.shields.io/github/license/SychicBoy/NETReactorSlayer"></img> </a> <a href="https://github.com/SychicBoy/NETReactorSlayer/commits/master"> <img src="https://img.shields.io/github/last-commit/SychicBoy/NETReactorSlayer"></img> </a>
+# .NETReactorSlayer++ <br /> <a href="https://github.com/beograd011exe/NETReactorSlayer/actions"> <img src="https://github.com/beograd011exe/NETReactorSlayer/actions/workflows/build.yml/badge.svg"></img> <a href="https://github.com/beograd011exe/NETReactorSlayer/actions"> <img src="https://github.com/beograd011exe/NETReactorSlayer/actions/workflows/codeql-analysis.yml/badge.svg"></img> </a> </a> <a href="https://github.com/beograd011exe/NETReactorSlayer/releases/latest"> <img src="https://img.shields.io/github/v/release/beograd011exe/NETReactorSlayer"></img> </a> <a href="#"> <img src="https://img.shields.io/github/downloads/beograd011exe/NETReactorSlayer/total"></img> </a> <a href="#license"> <img src="https://img.shields.io/github/license/beograd011exe/NETReactorSlayer"></img> </a> <a href="https://github.com/beograd011exe/NETReactorSlayer/commits/master"> <img src="https://img.shields.io/github/last-commit/beograd011exe/NETReactorSlayer"></img> </a>
 
-NETReactorSlayer is an open source (GPLv3) deobfuscator and unpacker for [Eziriz .NET Reactor](https://www.eziriz.com/reactor_download.htm).
+NETReactorSlayer++ is an open source (GPLv3) deobfuscator and unpacker for [Eziriz .NET Reactor](https://www.eziriz.com/reactor_download.htm) — an enhanced fork of [NETReactorSlayer](https://github.com/SychicBoy/NETReactorSlayer) by SychicBoy / CodeStrikers.org.
 
-This branch (`fixed12-port`) modernises the deobfuscator and adds full support for **.NET Reactor 7.7.2**, including its **register-based code-virtualization VM**, **NecroBit 7.x** encrypted method bodies, RSA anti-tamper, and a **version / protection profiler** that reports what a protected assembly was built with.
+It modernises the deobfuscator and adds full support for **.NET Reactor 7.7.2**, including its **register-based code-virtualization VM**, **NecroBit 7.x** encrypted method bodies, RSA anti-tamper, and a **version / protection profiler** that reports what a protected assembly was built with. All changes are GPLv3-compatible and the original copyright notices are preserved.
 
 <br />
 
@@ -132,7 +132,7 @@ Example JSON (`--profile report.json`):
 
 ```json
 {
-  "tool": "NETReactorSlayer",
+  "tool": "NETReactorSlayer++",
   "target_path": "C:\\samples\\sample.exe",
   "target_file": "sample.exe",
   "target_size": 324608,
@@ -176,7 +176,7 @@ The built-in VM profiles are versioned descriptors (`semantic`, `copyD`, `copyE`
 ## Usage (CLI)
 
 ```
-NETReactorSlayer <AssemblyPath> [Options]
+NETReactorSlayer++ <AssemblyPath> [Options]
 ```
 
 Binaries are produced for `net48`, `net6.0` and `netcoreapp3.1` (plus x64 builds).
@@ -217,16 +217,16 @@ Binaries are produced for `net48`, `net6.0` and `netcoreapp3.1` (plus x64 builds
 
 ```bat
 :: default run (writes sample_Slayed.exe next to the input)
-NETReactorSlayer.CLI.exe sample.exe
+NETReactorSlayer++.CLI.exe sample.exe
 
 :: non-interactive run + JSON profile report
-NETReactorSlayer.CLI.exe sample.exe --no-pause --profile report.json
+NETReactorSlayer++.CLI.exe sample.exe --no-pause --profile report.json
 
 :: static-only analysis (never loads or executes the target)
-NETReactorSlayer.CLI.exe sample.exe --no-pause --static-only --profile report.json
+NETReactorSlayer++.CLI.exe sample.exe --no-pause --static-only --profile report.json
 
 :: keep metadata tokens and skip renaming
-NETReactorSlayer.CLI.exe sample.exe --dont-rename --preserve-all --no-pause
+NETReactorSlayer++.CLI.exe sample.exe --dont-rename --preserve-all --no-pause
 ```
 
 Exit codes: `0` success, `1` load/save failure, `2` no input given.
@@ -249,7 +249,7 @@ By default the slayer loads the target assembly for dynamic fallbacks: dumping r
 
 ## Usage (GUI)
 
-`NETReactorSlayer.GUI` provides a Windows GUI over the same core and options: drag & drop an assembly, toggle the pipeline stages and start deobfuscation. All CLI switches are exposed as checkboxes, including the devirtualizer (`--devirt`), `--static-only`, `--force-rename` and the profile report (`--profile`, writes `<name>_profile.json` next to the input). The GUI runs the matching CLI (`NETReactorSlayer.CLI.exe` / `NETReactorSlayer-x64.CLI.exe`) from its own folder and streams its log, including the version/protection profile summary.
+`NETReactorSlayer++.exe` provides a Windows GUI over the same core and options: drag & drop an assembly, toggle the pipeline stages and start deobfuscation. All CLI switches are exposed as checkboxes, including the devirtualizer (`--devirt`), `--static-only`, `--force-rename` and the profile report (`--profile`, writes `<name>_profile.json` next to the input). The GUI runs the matching CLI (`NETReactorSlayer++.CLI.exe` / `NETReactorSlayer++-x64.CLI.exe`) from its own folder and streams its log, including the version/protection profile summary.
 
 ---
 
@@ -263,10 +263,10 @@ dotnet build NETReactorSlayer.sln -c Release
 
 Outputs:
 
-- `src/bin/Release/net6.0/NETReactorSlayer.CLI.exe` (cross-platform .NET 6)
-- `src/bin/Release/net48/NETReactorSlayer.CLI.exe` (.NET Framework 4.8 — recommended for .NET Framework targets, where dynamic string decryption relies on Framework stack-walk semantics)
-- `src/bin/Release/net6.0/NETReactorSlayer-x64.CLI.exe` and `net48` x64 build
-- `NETReactorSlayer.GUI`
+- `src/bin/Release/net6.0/NETReactorSlayer++.CLI.exe` (cross-platform .NET 6)
+- `src/bin/Release/net48/NETReactorSlayer++.CLI.exe` (.NET Framework 4.8 — recommended for .NET Framework targets, where dynamic string decryption relies on Framework stack-walk semantics)
+- `src/bin/Release/net6.0/NETReactorSlayer++-x64.CLI.exe` and `net48` x64 build
+- `src/bin/Release/net48/NETReactorSlayer++.exe` (Windows GUI)
 
 ---
 
@@ -281,6 +281,8 @@ dotnet test NETReactorSlayer.Tests -c Release
 ---
 
 ## Repository layout
+
+The project folders and namespaces keep their historical `NETReactorSlayer.*` names for compatibility; the built binaries are named `NETReactorSlayer++.CLI.exe`, `NETReactorSlayer++-x64.CLI.exe` and `NETReactorSlayer++.exe`.
 
 ```
 src/
@@ -330,10 +332,11 @@ Want to contribute to this project? Feel free to open a [pull request](https://g
 
 ## Credits
 
+- Original project: [NETReactorSlayer](https://github.com/SychicBoy/NETReactorSlayer) by SychicBoy / [CodeStrikers.org](https://www.codestrikers.org)
 - [dnlib](https://github.com/0xd4d/dnlib)
 - [de4dot.blocks](https://github.com/de4dot/de4dot/tree/master/de4dot.blocks)
 - [Harmony](https://github.com/pardeike/Harmony)
 
 ## License
 
-NETReactorSlayer is licensed under [GPLv3](https://www.gnu.org/licenses/gpl-3.0.en.html).
+NETReactorSlayer++ is licensed under [GPLv3](https://www.gnu.org/licenses/gpl-3.0.en.html), inheriting the license of the original NETReactorSlayer project.

@@ -7,6 +7,7 @@
 		<Platforms>AnyCPU</Platforms>
 		<OutputPath>..\bin\$(Configuration)\</OutputPath>
 		<OutputType>Exe</OutputType>
+		<AssemblyName>NETReactorSlayer++.CLI</AssemblyName>
 		<Prefer32Bit>true</Prefer32Bit>
 
 	</PropertyGroup>

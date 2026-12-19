@@ -61,6 +61,7 @@ namespace NETReactorSlayer.Tests
 
             var json = profile.ToJson();
 
+            Assert.Contains("\"tool\": \"NETReactorSlayer++\"", json);
             Assert.Contains("\"reactor_version\": \"7.7.2\"", json);
             Assert.Contains("\"kind\": \"copyD\"", json);
             Assert.Contains("\"methods_restored\": 4", json);

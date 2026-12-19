@@ -155,8 +155,8 @@ namespace NETReactorSlayer.GUI
                 WindowStyle = ProcessWindowStyle.Hidden,
                 UseShellExecute = false,
                 FileName = !isX64
-                    ? $"{Path.Combine(Environment.CurrentDirectory, "NETReactorSlayer.CLI.exe")}"
-                    : $"{Path.Combine(Environment.CurrentDirectory, "NETReactorSlayer-x64.CLI.exe")}"
+                    ? $"{Path.Combine(Environment.CurrentDirectory, "NETReactorSlayer++.CLI.exe")}"
+                    : $"{Path.Combine(Environment.CurrentDirectory, "NETReactorSlayer++-x64.CLI.exe")}"
             };
             var isPidLogged = false;
             var process = new Process();
@@ -376,9 +376,9 @@ namespace NETReactorSlayer.GUI
                     if (await IsLatestVersion())
                         return;
                     if (MsgBox.Show("A new version is available. Would you like to download it?",
-                            ".NETReactorSlayer",
+                            "NETReactorSlayer++",
                             MsgBox.MsgButtons.YesNoCancel, MsgBox.MsgIcon.Question, this) == DialogResult.Yes)
-                        Process.Start("https://github.com/SychicBoy/NETReactorSlayer/releases/latest");
+                        Process.Start("https://github.com/beograd011exe/NETReactorSlayer/releases/latest");
                 }
                 catch { }
             };
@@ -552,31 +552,31 @@ namespace NETReactorSlayer.GUI
 
         private void toolStripMenuItem7_Click(object sender, EventArgs e) =>
             MsgBox.Show(
-                $@"Product Name: .NETReactorSlayer
+                $@"Product Name: NETReactorSlayer++
 Version: {lblVersion.Text}
-Description: An open source (GPLv3) deobfuscator and unpacker for Eziriz .NET Reactor
+Description: An open source (GPLv3) deobfuscator and unpacker for Eziriz .NET Reactor (enhanced fork)
 Author: SychicBoy
 Company: CS-RET
-Website: CodeStrikers.org", "About .NETReactorSlayer", MsgBox.MsgButtons.Ok, MsgBox.MsgIcon.Info, this);
+Website: github.com/beograd011exe/NETReactorSlayer", "About NETReactorSlayer++", MsgBox.MsgButtons.Ok, MsgBox.MsgIcon.Info, this);
 
         private async void toolStripMenuItem6_Click(object sender, EventArgs e)
         {
             try
             {
                 if (await IsLatestVersion())
-                    MsgBox.Show("Congratulations, You are using the latest version!", ".NETReactorSlayer",
+                    MsgBox.Show("Congratulations, You are using the latest version!", "NETReactorSlayer++",
                         MsgBox.MsgButtons.Ok, MsgBox.MsgIcon.Info, this);
                 else
                 {
                     if (MsgBox.Show("A new version is available. Would you like to download it?",
-                            ".NETReactorSlayer",
+                            "NETReactorSlayer++",
                             MsgBox.MsgButtons.YesNoCancel, MsgBox.MsgIcon.Question, this) == DialogResult.Yes)
-                        Process.Start("https://github.com/SychicBoy/NETReactorSlayer/releases/latest");
+                        Process.Start("https://github.com/beograd011exe/NETReactorSlayer/releases/latest");
                 }
             }
             catch (Exception exception)
             {
-                MsgBox.Show(exception.Message, ".NETReactorSlayer", MsgBox.MsgButtons.Ok, MsgBox.MsgIcon.Error, this);
+                MsgBox.Show(exception.Message, "NETReactorSlayer++", MsgBox.MsgButtons.Ok, MsgBox.MsgIcon.Error, this);
             }
         }
 
@@ -585,7 +585,7 @@ Website: CodeStrikers.org", "About .NETReactorSlayer", MsgBox.MsgButtons.Ok, Msg
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             var client = new HttpClient();
             var response =
-                await client.GetAsync("https://github.com/SychicBoy/NETReactorSlayer/releases/latest");
+                await client.GetAsync("https://github.com/beograd011exe/NETReactorSlayer/releases/latest");
             response.EnsureSuccessStatusCode();
             var responseUri = response.RequestMessage.RequestUri.ToString();
             response.Dispose();

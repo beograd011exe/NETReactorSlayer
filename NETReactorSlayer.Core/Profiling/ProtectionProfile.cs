@@ -166,7 +166,7 @@ namespace NETReactorSlayer.Core.Profiling
         {
             var sb = new StringBuilder();
             sb.Append("{\n");
-            Field(sb, "tool", "NETReactorSlayer", true);
+            Field(sb, "tool", "NETReactorSlayer++", true);
             Field(sb, "target_path", TargetPath, true);
             Field(sb, "target_file", TargetFileName, true);
             sb.Append("  \"target_size\": ").Append(TargetSize).Append(",\n");

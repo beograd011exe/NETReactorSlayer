@@ -1394,7 +1394,7 @@ namespace NETReactorSlayer.GUI
             this.Opacity = 0D;
             this.Padding = new System.Windows.Forms.Padding(30, 5, 30, 0);
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
-            this.Text = ".NET Reactor Slayer";
+            this.Text = "NETReactorSlayer++";
             this.FormClosing += new System.Windows.Forms.FormClosingEventHandler(this.Closing);
             this.Shown += new System.EventHandler(this.MainWindow_Shown);
             this.pnlHeader.ResumeLayout(false);

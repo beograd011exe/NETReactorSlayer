@@ -96,7 +96,7 @@ namespace NETReactorSlayer.Core
             };
             Console.Write("  Usage: ");
             Console.ForegroundColor = ConsoleColor.Gray;
-            Console.WriteLine("NETReactorSlayer <AssemblyPath> <Options>\r\n");
+            Console.WriteLine("NETReactorSlayer++ <AssemblyPath> <Options>\r\n");
             Console.ForegroundColor = ConsoleColor.White;
             Console.WriteLine("  Options:");
             Console.ForegroundColor = ConsoleColor.Gray;
@@ -124,14 +124,14 @@ namespace NETReactorSlayer.Core
 
 ");
             Console.ForegroundColor = ConsoleColor.White;
-            Console.WriteLine("  .NET Reactor Slayer by CS-RET");
+            Console.WriteLine("  NETReactorSlayer++ (based on .NET Reactor Slayer by CS-RET)");
             Console.Write("  Website: ");
             Console.ForegroundColor = ConsoleColor.DarkCyan;
-            Console.WriteLine("www.CodeStrikers.org");
+            Console.WriteLine("www.CodeStrikers.org  |  github.com/beograd011exe/NETReactorSlayer");
             Console.ForegroundColor = ConsoleColor.White;
             Console.Write("  Latest version on Github: ");
             Console.ForegroundColor = ConsoleColor.DarkCyan;
-            Console.WriteLine("https://github.com/SychicBoy/NETReactorSlayer");
+            Console.WriteLine("https://github.com/beograd011exe/NETReactorSlayer");
             Console.ForegroundColor = ConsoleColor.White;
             Console.Write("  Version: ");
             Console.ForegroundColor = ConsoleColor.DarkCyan;
@@ -144,7 +144,7 @@ namespace NETReactorSlayer.Core
             Console.ForegroundColor = ConsoleColor.Gray;
             Console.Write("(");
             Console.ForegroundColor = ConsoleColor.DarkCyan;
-            Console.Write("From 6.0 To 6.9");
+            Console.Write("From 6.0 To 7.7.2");
             Console.ForegroundColor = ConsoleColor.Gray;
             Console.Write(") ");
             Console.ForegroundColor = ConsoleColor.White;
