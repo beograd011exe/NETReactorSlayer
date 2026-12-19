@@ -182,7 +182,18 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                 Labels = labels, Descriptors = descriptors, GenericOwner = stub.GenericParameters.Count > 0,
                 Stub = stub, DescMap = descMap
             };
-            for (var k = 0; k < program.Insns.Length; k++)
+            var plan = BuildExceptionPlan(program, roles, dec, module, stub);
+            if (plan != null)
+            {
+                targets.Add(plan.ProtectedStart);
+                targets.Add(plan.CatchBodyStart);
+                targets.Add(plan.FinallyBodyStart);
+                targets.Add(plan.ContinuationPc);
+                foreach (var t in new[] { plan.ProtectedStart, plan.CatchBodyStart, plan.FinallyBodyStart, plan.ContinuationPc })
+                    if (!labels.ContainsKey(t))
+                        labels[t] = Instruction.Create(OpCodes.Nop);
+            }
+            void EmitOne(int k)
             {
                 if (targets.Contains(k))
                     c.Add(labels[k]);
@@ -367,12 +378,18 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                         break;
                     }
                     case RegVmRole.ExEntry:
-                        throw new InvalidOperationException("VM exception-handler entry (ExEntry) is not translated yet.");
+                        // handler entry markers are consumed by EmitWithExceptionHandlers
+                        break;
                     case RegVmRole.Convert:
                         EmitDescConvert(ctx, ins);
                         break;
                     case RegVmRole.Branch:
-                        EmitBranch(ctx, k, ins);
+                        if (ctx.Decoded.BranchKind[k] == 7)
+                            c.Add(Instruction.Create(OpCodes.Endfinally));
+                        else if (ctx.Decoded.BranchKind[k] == 0 && ctx.Decoded.BranchTarget[k] == k + 1)
+                            break; // fall-through trampoline: a br into a following try block is invalid IL
+                        else
+                            EmitBranch(ctx, k, ins);
                         break;
                     case RegVmRole.Alu:
                         EmitAlu(ctx, k, ins);
@@ -428,8 +445,205 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                 }
             }
 
+            if (plan == null)
+            {
+                for (var k = 0; k < program.Insns.Length; k++)
+                    EmitOne(k);
+            }
+            else
+            {
+                EmitWithExceptionHandlers(ctx, plan, EmitOne);
+            }
+
             EmitDefaultReturn(c, stub);
             return body;
+        }
+
+        private sealed class ExceptionPlan
+        {
+            public int ProtectedStart;
+            public int CatchEntryPc;
+            public int CatchBodyStart;
+            public int FinallyEntryPc;
+            public int FinallyBodyStart;
+            public int EndFinallyPc;
+            public int ContinuationPc;
+            public int ExceptionSlot;
+            public ITypeDefOrRef CatchType;
+        }
+
+        /// <summary>
+        ///     Recognises the VM's structured exception layout: a try body followed by an ExEntry (catch) marker,
+        ///     the catch body, an ExEntry (finally) marker, the finally body, a kind-7 branch (endfinally) and the
+        ///     continuation. The protected ranges and handler clauses come from the VM's own exception table.
+        /// </summary>
+        private static ExceptionPlan BuildExceptionPlan(RegVmProgram program, RegVmRole[] roles,
+            RegVmDecoded dec, ModuleDef module, MethodDef stub)
+        {
+            var catchEntry = -1;
+            var finallyEntry = -1;
+            var endFinally = -1;
+            for (var k = 0; k < program.Insns.Length; k++)
+            {
+                var ins = program.Insns[k];
+                var role = roles[ins.Handler];
+                if (role == RegVmRole.ExEntry)
+                {
+                    if (ins.Imm != 0 && catchEntry < 0)
+                        catchEntry = k;
+                    else if (ins.Imm == 0 && finallyEntry < 0)
+                        finallyEntry = k;
+                }
+                else if (role == RegVmRole.Branch && dec.BranchKind[k] == 7 && endFinally < 0)
+                {
+                    endFinally = k;
+                }
+            }
+
+            if (catchEntry < 0 && finallyEntry < 0)
+                return null;
+            if (catchEntry < 0 || finallyEntry < 0 || endFinally < 0 || catchEntry + 1 >= finallyEntry ||
+                finallyEntry + 1 >= endFinally || endFinally + 1 >= program.Insns.Length)
+                throw new InvalidOperationException(
+                    $"unsupported VM exception layout (catch={catchEntry}, finally={finallyEntry}, end={endFinally}).");
+
+            if (program.ExceptionRegionMap == null || program.ExceptionRegions == null)
+                throw new InvalidOperationException("VM exception table is missing.");
+
+            // region that protects the try body (just before the catch entry)
+            RegVmRegion tryRegion = null;
+            foreach (var r in program.ExceptionRegionMap)
+                if (catchEntry - 1 >= r.Start && catchEntry - 1 < r.End)
+                    tryRegion = r;
+            if (tryRegion == null || tryRegion.RegionIndex < 0 ||
+                tryRegion.RegionIndex >= program.ExceptionRegions.Length)
+                throw new InvalidOperationException("VM exception region for the try body was not found.");
+
+            RegVmExceptionFrame catchFrame = null, finallyFrame = null;
+            foreach (var f in program.ExceptionRegions[tryRegion.RegionIndex])
+            {
+                if (f.HandlerKind == 0 && catchFrame == null)
+                    catchFrame = f;
+                else if (f.HandlerKind != 0 && finallyFrame == null)
+                    finallyFrame = f;
+            }
+            if (catchFrame == null || finallyFrame == null)
+                throw new InvalidOperationException("VM exception region has no catch/finally frame pair.");
+
+            var catchType = ResolveCatchType(module, program, catchFrame);
+            return new ExceptionPlan
+            {
+                ProtectedStart = tryRegion.Start,
+                CatchEntryPc = catchEntry,
+                CatchBodyStart = catchEntry + 1,
+                FinallyEntryPc = finallyEntry,
+                FinallyBodyStart = finallyEntry + 1,
+                EndFinallyPc = endFinally,
+                ContinuationPc = endFinally + 1,
+                ExceptionSlot = catchFrame.Slot,
+                CatchType = catchType
+            };
+        }
+
+        private static ITypeDefOrRef ResolveCatchType(ModuleDef module, RegVmProgram program,
+            RegVmExceptionFrame frame)
+        {
+            string name;
+            switch (frame.CatchKind)
+            {
+                case 0: name = "DivideByZeroException"; break;
+                case 1: name = "ArithmeticException"; break;
+                case 2: name = "SystemException"; break;
+                case 4: name = "OverflowException"; break;
+                case 5: name = "ArgumentOutOfRangeException"; break;
+                case 6: name = "Exception"; break;
+                case 3:
+                {
+                    var objs = program.RuntimeObjects;
+                    if (objs != null && frame.TypeSlot >= 0 && frame.TypeSlot < objs.Length)
+                    {
+                        Type type = objs[frame.TypeSlot] as Type;
+                        if (type == null && objs[frame.TypeSlot] is RuntimeTypeHandle h)
+                            type = global::System.Type.GetTypeFromHandle(h);
+                        if (type != null)
+                        {
+                            var def = module.GetTypes().FirstOrDefault(t => t.FullName == type.FullName);
+                            if (def != null)
+                                return def;
+                            var ns = type.Namespace ?? string.Empty;
+                            var asmRef = module.CorLibTypes.AssemblyRef;
+                            return new TypeRefUser(module, ns, type.Name, asmRef);
+                        }
+                    }
+                    throw new InvalidOperationException(
+                        $"VM catch type slot {frame.TypeSlot} could not be resolved.");
+                }
+                default:
+                    throw new InvalidOperationException($"unsupported VM catch kind {frame.CatchKind}.");
+            }
+
+            return new TypeRefUser(module, "System", name, module.CorLibTypes.AssemblyRef);
+        }
+
+        private static void EmitWithExceptionHandlers(EmitContext ctx, ExceptionPlan plan, Action<int> emitOne)
+        {
+            var c = ctx.Body.Instructions;
+            var module = ctx.Module;
+
+            for (var k = 0; k < plan.ProtectedStart; k++)
+                emitOne(k);
+
+            // inner try: [ProtectedStart, CatchEntryPc) ; the try ends with leave to the continuation
+            emitOne(plan.ProtectedStart);
+            for (var k = plan.ProtectedStart + 1; k < plan.CatchEntryPc; k++)
+                emitOne(k);
+            var tryStart = ctx.Labels[plan.ProtectedStart];
+            var tryLeave = Instruction.Create(OpCodes.Leave, ctx.Labels[plan.ContinuationPc]);
+            c.Add(tryLeave);
+
+            // catch handler: exception arrives in the CLR exception object; store it into the VM object slot
+            var exLocal = new Local(module.CorLibTypes.Object);
+            ctx.Body.Variables.Add(exLocal);
+            var handlerStart = Instruction.Create(OpCodes.Stloc, exLocal);
+            c.Add(handlerStart);
+            c.Add(Instruction.Create(OpCodes.Ldloc, ctx.Obj));
+            EmitInt(c, plan.ExceptionSlot);
+            c.Add(Instruction.Create(OpCodes.Ldloc, exLocal));
+            c.Add(Instruction.Create(OpCodes.Stelem_Ref));
+            emitOne(plan.CatchBodyStart);
+            for (var k = plan.CatchBodyStart + 1; k < plan.FinallyEntryPc; k++)
+                emitOne(k);
+            c.Add(Instruction.Create(OpCodes.Leave, ctx.Labels[plan.ContinuationPc]));
+
+            // finally handler
+            var finallyStart = ctx.Labels[plan.FinallyBodyStart];
+            emitOne(plan.FinallyBodyStart);
+            for (var k = plan.FinallyBodyStart + 1; k < plan.EndFinallyPc; k++)
+                emitOne(k);
+            c.Add(Instruction.Create(OpCodes.Endfinally));
+            var cont = ctx.Labels[plan.ContinuationPc];
+
+            ctx.Body.ExceptionHandlers.Add(new ExceptionHandler
+            {
+                HandlerType = ExceptionHandlerType.Catch,
+                CatchType = plan.CatchType,
+                TryStart = tryStart,
+                TryEnd = handlerStart,
+                HandlerStart = handlerStart,
+                HandlerEnd = finallyStart
+            });
+            ctx.Body.ExceptionHandlers.Add(new ExceptionHandler
+            {
+                HandlerType = ExceptionHandlerType.Finally,
+                TryStart = tryStart,
+                TryEnd = finallyStart,
+                HandlerStart = finallyStart,
+                HandlerEnd = cont
+            });
+
+            emitOne(plan.ContinuationPc);
+            for (var k = plan.ContinuationPc + 1; k < ctx.Program.Insns.Length; k++)
+                emitOne(k);
         }
 
         private sealed class EmitContext
@@ -867,7 +1081,7 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             {
                 if (ret.ElementType == ElementType.ValueType || ret.ElementType == ElementType.Var || ret.ElementType == ElementType.MVar)
                     c.Add(Instruction.Create(OpCodes.Unbox_Any, tdr.TypeDefOrRef));
-                else if (ret.ElementType != ElementType.Object && ret.ElementType != ElementType.String)
+                else if (ret.ElementType != ElementType.Object)
                     c.Add(Instruction.Create(OpCodes.Castclass, tdr.TypeDefOrRef));
             }
 
@@ -1352,7 +1566,11 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             if (is64)
             {
                 LoadReg(c, r, x);
-                LoadReg(c, r, y);
+                // IL shift instructions take an int32 shift count even for 64-bit values
+                if (op >= 6 && op <= 8)
+                    LoadReg32(c, r, y);
+                else
+                    LoadReg(c, r, y);
                 c.Add(Instruction.Create(BinaryOpcode(op)));
             }
             else

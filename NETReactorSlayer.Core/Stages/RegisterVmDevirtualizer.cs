@@ -133,6 +133,23 @@ namespace NETReactorSlayer.Core.Stages
                         Console.WriteLine($"vm#{id} insns={program.Insns.Length} regs={program.RegCount} longArgs={program.LongArgCount} obj={program.ObjCount} key0={program.Key0:x} key64={program.Key64:x} mask8={program.Mask8} kinds=[{string.Join(",", program.ArgKinds ?? new int[0])}] roles: {string.Join(" ", hist)}");
                         if (Environment.GetEnvironmentVariable("NE_DEBUG_VM") == "2")
                         {
+                            if (program.ExceptionRegions != null)
+                                for (var ri = 0; ri < program.ExceptionRegions.Length; ri++)
+                                {
+                                    var rs = program.ExceptionRegions[ri];
+                                    if (rs == null || rs.Length == 0) continue;
+                                    Console.WriteLine($"  exregion[{ri}] -> " + string.Join("; ", rs.Select(x => $"hk={x.HandlerKind} ck={x.CatchKind} slot={x.Slot} tslot={x.TypeSlot} enc={x.EncPc}")));
+                                }
+                            if (program.ExceptionRegionMap != null)
+                                foreach (var rr in program.ExceptionRegionMap)
+                                    Console.WriteLine($"  exmap [{rr.Start},{rr.End}) -> region {rr.RegionIndex}");
+                            if (program.ExceptionFrames != null)
+                                for (var fi2 = 0; fi2 < program.ExceptionFrames.Length; fi2++)
+                                {
+                                    var ef2 = program.ExceptionFrames[fi2];
+                                    Console.WriteLine($"  exflat[{fi2}] hk={ef2.HandlerKind} ck={ef2.CatchKind} slot={ef2.Slot} tslot={ef2.TypeSlot} enc={ef2.EncPc}");
+                                }
+                            Console.WriteLine($"  exkind={program.ExceptionKind}");
                             for (var k = 0; k < program.Insns.Length; k++)
                             {
                                 var ins = program.Insns[k];

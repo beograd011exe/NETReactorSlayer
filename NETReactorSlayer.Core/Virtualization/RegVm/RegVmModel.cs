@@ -40,6 +40,26 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
         public int ReturnKind;
     }
 
+    /// <summary>One entry of the VM's exception-handler table (a CLR-style handler clause in VM terms).</summary>
+    internal sealed class RegVmExceptionFrame
+    {
+        public int EncPc;       // 0x82: encrypted handler pc
+        public int HandlerKind; // 0x83: 0 = catch, non-zero = finally/fault
+        public int CatchKind;   // 0x84: 0 DivideByZero, 1 Arithmetic, 2 System, 3 runtime type, 4 Overflow,
+                                //       5 ArgumentOutOfRange, 6 catch-all
+        public int K0, K1, K2;  // 0x85..0x87: key material for the handler-pc decryption
+        public int Slot;        // 0x88: object slot that receives the exception (catch)
+        public int TypeSlot;    // 0x89: runtime type slot for CatchKind 3
+    }
+
+    /// <summary>A protected pc range: pcs [Start, End) are covered by frames of region <see cref="RegionIndex"/>.</summary>
+    internal sealed class RegVmRegion
+    {
+        public int Start;
+        public int End;
+        public int RegionIndex;
+    }
+
     internal sealed class RegVmTarget
     {
         public string WrapperName;
@@ -241,6 +261,10 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
         public RegVmCallback[] Callbacks;
         public RegVmCallback[] Class41Callbacks;
         public int[][] JumpTables;
+        public RegVmExceptionFrame[] ExceptionFrames;   // flat handler list (frame table)
+        public RegVmExceptionFrame[][] ExceptionRegions; // per-region handler candidates
+        public RegVmRegion[] ExceptionRegionMap;         // protected pc ranges -> region index
+        public int ExceptionKind;
         public uint Key0;
         public ulong Key64;
         public int Mask8;

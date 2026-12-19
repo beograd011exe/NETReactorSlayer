@@ -231,6 +231,8 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             FieldDef plainField = null;
             FieldDef class16Field = null, class17Field = null, class27Field = null, class41Field = null;
             FieldDef obj0Field = null, jaggedField = null;
+            FieldDef frameArrayField = null, exceptionTableField = null;
+            TypeDef frameType = null, exceptionTableType = null;
             var intFields = new List<FieldDef>();
             var intArrays = new List<FieldDef>();
             var enumArrays = new List<FieldDef>();
@@ -289,6 +291,13 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                         continue;
                     }
 
+                    if (frameArrayField == null && IsExceptionFrameType(etd))
+                    {
+                        frameArrayField = fd;
+                        frameType = etd;
+                        continue;
+                    }
+
                     if (class16Field == null && IsClass16(module, etd))
                     {
                         class16Field = fd;
@@ -311,6 +320,17 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                     }
 
                     continue;
+                }
+
+                if (exceptionTableField == null && (sig is TypeDefOrRefSig || sig is ClassSig))
+                {
+                    var ctd = ResolveType(module, sig);
+                    if (ctd != null && IsExceptionTableType(ctd))
+                    {
+                        exceptionTableField = fd;
+                        exceptionTableType = ctd;
+                        continue;
+                    }
                 }
 
                 switch (sig.ElementType)
@@ -424,8 +444,104 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                 program.Class41Callbacks = ReadCallbacks(context, F(class41Field), class41Type);
             if (objArrays.Count > 1)
                 program.RuntimeObjects = F(objArrays[1]).GetValue(context) as object[] ?? new object[0];
+            if (exceptionTableField != null && exceptionTableType != null)
+                ReadExceptionTable(F(exceptionTableField).GetValue(context), exceptionTableType, program);
 
             return program;
+        }
+
+        private static void ReadExceptionTable(object table, TypeDef td, RegVmProgram program)
+        {
+            if (table == null)
+                return;
+            var fields = td.Fields.Where(x => !x.IsStatic).ToArray();
+            var values = fields.Select(f => table.GetType()
+                .GetField(f.Name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(table)).ToArray();
+            Array frames = null, regions = null, map = null;
+            foreach (var v in values)
+            {
+                if (v is int k)
+                {
+                    program.ExceptionKind = k;
+                    continue;
+                }
+                if (!(v is Array a))
+                    continue;
+                var et = a.GetType().GetElementType();
+                if (et != null && et.IsArray)
+                    regions = regions ?? a;
+                else if (et != null && et.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Length >= 8)
+                    frames = frames ?? a;
+                else
+                    map = map ?? a;
+            }
+
+            if (frames != null)
+                program.ExceptionFrames = ReadExceptionFrames(frames);
+            if (regions != null)
+            {
+                var result = new RegVmExceptionFrame[regions.Length][];
+                for (var i = 0; i < regions.Length; i++)
+                {
+                    var inner = regions.GetValue(i) as Array;
+                    result[i] = inner == null ? new RegVmExceptionFrame[0] : ReadExceptionFrames(inner);
+                }
+                program.ExceptionRegions = result;
+            }
+            if (map != null && map.Length > 0)
+            {
+                var et = map.GetType().GetElementType();
+                var mf = et.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                    .OrderBy(x => x.MetadataToken).ToArray();
+                if (mf.Length >= 3)
+                {
+                    var list = new List<RegVmRegion>();
+                    foreach (var e in map)
+                    {
+                        if (e == null) continue;
+                        var startPc = Convert.ToInt32(mf[0].GetValue(e));
+                        var len = Convert.ToInt32(mf[1].GetValue(e));
+                        var region = Convert.ToInt32(mf[2].GetValue(e));
+                        list.Add(new RegVmRegion { Start = startPc, End = startPc + len, RegionIndex = region });
+                    }
+                    program.ExceptionRegionMap = list.ToArray();
+                }
+            }
+        }
+
+        private static RegVmExceptionFrame[] ReadExceptionFrames(Array arr)
+        {
+            if (arr == null)
+                return new RegVmExceptionFrame[0];
+            var elemType = arr.GetType().GetElementType();
+            FieldInfo[] fields = null;
+            if (elemType != null && !elemType.IsPrimitive && elemType != typeof(string))
+                fields = elemType.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                    .OrderBy(x => x.MetadataToken).ToArray();
+            var result = new RegVmExceptionFrame[arr.Length];
+            for (var i = 0; i < arr.Length; i++)
+            {
+                var e = arr.GetValue(i);
+                if (e == null) { result[i] = new RegVmExceptionFrame(); continue; }
+                if (fields == null || fields.Length < 8)
+                {
+                    result[i] = new RegVmExceptionFrame { EncPc = Convert.ToInt32(e) };
+                    continue;
+                }
+                result[i] = new RegVmExceptionFrame
+                {
+                    EncPc = Convert.ToInt32(fields[0].GetValue(e)),
+                    HandlerKind = Convert.ToInt32(fields[1].GetValue(e)),
+                    CatchKind = Convert.ToInt32(fields[2].GetValue(e)),
+                    K0 = Convert.ToInt32(fields[3].GetValue(e)),
+                    K1 = Convert.ToInt32(fields[4].GetValue(e)),
+                    K2 = Convert.ToInt32(fields[5].GetValue(e)),
+                    Slot = Convert.ToInt32(fields[6].GetValue(e)),
+                    TypeSlot = Convert.ToInt32(fields[7].GetValue(e))
+                };
+            }
+
+            return result;
         }
 
         private static RegVmCallback[] ReadCallbacks(object context, FieldInfo fi, TypeDef td)
@@ -542,6 +658,12 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
 
         private static TypeDef ResolveType(ModuleDef module, TypeSig sig)
         {
+            if (sig is ClassSig cs)
+            {
+                var tdr0 = cs.TypeDefOrRef;
+                return tdr0 as TypeDef ?? (tdr0 as TypeRef)?.Resolve();
+            }
+
             if (sig is TypeDefOrRefSig tdr)
             {
                 if (tdr.TypeDef != null)
@@ -551,6 +673,39 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             }
 
             return null;
+        }
+
+        private static bool IsExceptionFrameType(TypeDef td)
+        {
+            var f = td.Fields.Where(x => !x.IsStatic).ToArray();
+            if (f.Length != 8)
+                return false;
+            if (f[0].FieldType.ElementType != ElementType.I4)
+                return false;
+            if (!(f[1].FieldType is TypeDefOrRefSig || f[1].FieldType is ClassSig) ||
+                !(f[2].FieldType is TypeDefOrRefSig || f[2].FieldType is ClassSig))
+                return false;
+            for (var i = 3; i < 8; i++)
+                if (f[i].FieldType.ElementType != ElementType.I4)
+                    return false;
+            return true;
+        }
+
+        private static bool IsExceptionTableType(TypeDef td)
+        {
+            var f = td.Fields.Where(x => !x.IsStatic).ToArray();
+            // newer builds keep the flat frame list as a static field, older ones as the first instance field
+            if (f.Length == 5)
+                f = f.Skip(1).ToArray();
+            if (f.Length != 4)
+                return false;
+            if (f[0].FieldType.ElementType != ElementType.I4)
+                return false;
+            if (!(f[1].FieldType is SZArraySig a2 && a2.Next is SZArraySig))
+                return false;
+            if (!(f[2].FieldType is SZArraySig))
+                return false;
+            return f[3].FieldType.ElementType == ElementType.Boolean;
         }
 
         private static bool IsPlainStruct(TypeDef td)

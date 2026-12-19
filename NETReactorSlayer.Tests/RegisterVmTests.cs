@@ -153,5 +153,50 @@ namespace NETReactorSlayer.Tests
             Assert.Throws<InvalidOperationException>(() =>
                 RegVmTranslator.Translate(stub, program, EmptyDecoded(program), TestRoles(), module));
         }
+
+        [Fact]
+        public void TranslatesStructuredExceptionHandlerRegion()
+        {
+            var module = new ModuleDefUser("t");
+            var stub = BuildStub(module, "F");
+            var roles = TestRoles();
+            roles[8] = RegVmRole.Branch;
+            roles[42] = RegVmRole.Div32;
+            roles[179] = RegVmRole.ExEntry;
+
+            var program = BuildProgram(
+                new RegVmInsn { Handler = 16, A = 1, Imm = 10 },   // r[1] = 10
+                new RegVmInsn { Handler = 42, A = 2, B = 1, C = 1 }, // r[2] = r[1] / r[1]
+                new RegVmInsn { Handler = 179, Imm = 1 },           // catch entry
+                new RegVmInsn { Handler = 18, A = 3, B = 2 },       // catch body
+                new RegVmInsn { Handler = 179, Imm = 0 },           // finally entry
+                new RegVmInsn { Handler = 18, A = 4, B = 3 },       // finally body
+                new RegVmInsn { Handler = 8, B = 16, Imm = 7 },     // kind 7: endfinally
+                new RegVmInsn { Handler = 240, B = 2 });            // return r[2]
+            program.ExceptionRegions = new[]
+            {
+                new[]
+                {
+                    new RegVmExceptionFrame { HandlerKind = 0, CatchKind = 0, Slot = 1 },
+                    new RegVmExceptionFrame { HandlerKind = 2 }
+                }
+            };
+            program.ExceptionRegionMap = new[] { new RegVmRegion { Start = 0, End = 3, RegionIndex = 0 } };
+            var decoded = EmptyDecoded(program);
+            decoded.BranchKind[6] = 7;
+            decoded.BranchTarget[6] = 5;
+
+            var body = RegVmTranslator.Translate(stub, program, decoded, roles, module);
+
+            Assert.Equal(2, body.ExceptionHandlers.Count);
+            var catchHandler = body.ExceptionHandlers.Single(x => x.HandlerType == ExceptionHandlerType.Catch);
+            Assert.Equal("System.DivideByZeroException", catchHandler.CatchType.FullName);
+            Assert.Contains(body.ExceptionHandlers, x => x.HandlerType == ExceptionHandlerType.Finally);
+            Assert.Contains(body.Instructions, x => x.OpCode.Code == Code.Leave);
+            Assert.Contains(body.Instructions, x => x.OpCode.Code == Code.Endfinally);
+            // the catch handler stores the CLR exception into the VM object slot from the frame table
+            Assert.Equal(Code.Stloc, catchHandler.HandlerStart.OpCode.Code);
+            Assert.Contains(body.Instructions, x => x.OpCode.Code == Code.Stelem_Ref);
+        }
     }
 }
