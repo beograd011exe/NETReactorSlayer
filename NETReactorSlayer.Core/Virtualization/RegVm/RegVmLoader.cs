@@ -347,6 +347,8 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                 program.LongArgRegs = (int[])F(intArrays[0]).GetValue(context) ?? new int[0];
             if (intArrays.Count > 1)
                 program.ObjArgSlots = (int[])F(intArrays[1]).GetValue(context) ?? new int[0];
+            if (intArrays.Count > 2)
+                program.ByRefSlots = (int[])F(intArrays[2]).GetValue(context) ?? new int[0];
             if (enumArrays.Count > 0)
                 program.ArgKinds = ToInts(F(enumArrays[0]).GetValue(context) as Array);
             if (objArrays.Count > 0)
@@ -480,7 +482,8 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                     Target = (int)fields[0].GetValue(e),
                     Dest = (int)fields[1].GetValue(e),
                     ObjSlot = (int)fields[2].GetValue(e),
-                    Args = fields[3].GetValue(e) as int[] ?? new int[0]
+                    Args = fields[3].GetValue(e) as int[] ?? new int[0],
+                    TargetSlot = fields.Length >= 5 ? (int)fields[4].GetValue(e) : -1
                 };
             }
 

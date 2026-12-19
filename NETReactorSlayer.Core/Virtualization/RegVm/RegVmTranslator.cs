@@ -21,7 +21,9 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             if (program.ArgKinds == null)
                 throw new InvalidOperationException("VM program has no argument descriptors.");
             var argCount = program.ArgKinds.Length;
-            if (stub.MethodSig == null || stub.MethodSig.Params.Count != argCount)
+            var formalCount = stub.MethodSig?.Params.Count ?? -1;
+            if (stub.MethodSig == null || formalCount > argCount ||
+                (formalCount < argCount && stub.GenericParameters.Count == 0))
                 throw new InvalidOperationException(
                     $"stub has {stub.MethodSig?.Params.Count} parameter(s), VM program expects {argCount}.");
 
@@ -40,6 +42,15 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             c.Add(Instruction.Create(OpCodes.Stloc, obj));
 
             // prologue: parameters -> VM registers / object slots
+            Local genericDefault = null;
+            TypeSpecUser genericTypeSpec = null;
+            if (stub.GenericParameters.Count > 0 && argCount > stub.Parameters.Count)
+            {
+                var gsig = new GenericMVar(0);
+                genericTypeSpec = new TypeSpecUser(gsig);
+                genericDefault = new Local(gsig);
+                body.Variables.Add(genericDefault);
+            }
             int longIdx = 0, objIdx = 0;
             for (var i = 0; i < argCount; i++)
             {
@@ -59,10 +70,30 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                     var slot = program.ObjArgSlots[objIdx++];
                     c.Add(Instruction.Create(OpCodes.Ldloc, obj));
                     EmitInt(c, slot);
-                    c.Add(Instruction.Create(OpCodes.Ldarg, stub.Parameters[i]));
-                    if (stub.MethodSig.Params[i].IsValueType)
-                        c.Add(Instruction.Create(OpCodes.Box, stub.MethodSig.Params[i].ToTypeDefOrRef()));
+                    if (i < stub.Parameters.Count)
+                    {
+                        c.Add(Instruction.Create(OpCodes.Ldarg, stub.Parameters[i]));
+                        if (stub.MethodSig.Params[i].IsValueType)
+                            c.Add(Instruction.Create(OpCodes.Box, stub.MethodSig.Params[i].ToTypeDefOrRef()));
+                    }
+                    else if (i == stub.Parameters.Count && genericDefault != null)
+                    {
+                        // generic VM stub passes default(T) as the first hidden argument
+                        c.Add(Instruction.Create(OpCodes.Ldloca, genericDefault));
+                        c.Add(Instruction.Create(OpCodes.Initobj, genericTypeSpec));
+                        c.Add(Instruction.Create(OpCodes.Ldloc, genericDefault));
+                        c.Add(Instruction.Create(OpCodes.Box, genericTypeSpec));
+                    }
+                    else
+                    {
+                        // hidden Class17 callback objects are bypassed by EmitCallSite
+                        c.Add(Instruction.Create(OpCodes.Ldnull));
+                    }
                     c.Add(Instruction.Create(OpCodes.Stelem_Ref));
+                }
+                else if (kind == 3) // byref / out: accessed through the descriptor map
+                {
+                    continue;
                 }
                 else if (kind == 4 || kind == 5) // long / ulong
                 {
@@ -129,10 +160,27 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             foreach (var insn in program.Insns)
                 if (roles[insn.Handler] == RegVmRole.ExNew)
                     descriptors[insn.A] = insn.B; // descriptor slot -> object slot
+            var descMap = new Dictionary<int, DescRef>();
+            var byRefIdx = 0;
+            for (var i = 0; i < argCount; i++)
+            {
+                if (program.ArgKinds[i] != 3)
+                    continue;
+                var slot = program.ByRefSlots != null && byRefIdx < program.ByRefSlots.Length
+                    ? program.ByRefSlots[byRefIdx] : -1;
+                byRefIdx++;
+                if (slot >= 0)
+                    descMap[slot] = new DescRef
+                    {
+                        IsByRef = true, Index = i,
+                        TypeEnum = TypeEnumOf(stub.MethodSig.Params[i])
+                    };
+            }
             var ctx = new EmitContext
             {
                 Module = module, Program = program, Decoded = dec, Roles = roles, Body = body, R = r, Obj = obj,
-                Labels = labels, Descriptors = descriptors
+                Labels = labels, Descriptors = descriptors, GenericOwner = stub.GenericParameters.Count > 0,
+                Stub = stub, DescMap = descMap
             };
             for (var k = 0; k < program.Insns.Length; k++)
             {
@@ -295,8 +343,13 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                         EmitCallback3D(ctx, ins);
                         break;
                     case RegVmRole.DescCopy:
+                        if (ctx.DescMap.TryGetValue(ins.B, out var srcDesc))
+                            ctx.DescMap[ins.A] = new DescRef { IsByRef = srcDesc.IsByRef, Index = srcDesc.Index, TypeEnum = srcDesc.TypeEnum };
+                        else
+                            ctx.DescMap.Remove(ins.A);
+                        break;
                     case RegVmRole.DescMatch:
-                        // descriptor bookkeeping for byref/exception arguments; not needed by the plain IL path
+                        EmitDescRead(ctx, ins.B, ins.A);
                         break;
                     case RegVmRole.ArrayGetObj:
                     {
@@ -316,7 +369,8 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                     case RegVmRole.ExEntry:
                         throw new InvalidOperationException("VM exception-handler entry (ExEntry) is not translated yet.");
                     case RegVmRole.Convert:
-                        throw new InvalidOperationException("VM typed conversion dispatcher (Convert) is not translated yet.");
+                        EmitDescConvert(ctx, ins);
+                        break;
                     case RegVmRole.Branch:
                         EmitBranch(ctx, k, ins);
                         break;
@@ -327,8 +381,16 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                         EmitCallSite(ctx, (int)ins.Imm);
                         break;
                     case RegVmRole.ExNew:
-                        // struct19_[A] = object-slot reference to obj[B]; the descriptor is only used by
-                        // ExCall17 / ExCall20 below, which were resolved statically in the pre-pass.
+                        if (ctx.Program.PlainInsns != null)
+                        {
+                            // newer builds: descriptor for a VM register value (kind 2)
+                            ctx.DescMap[ins.A] = new DescRef
+                            {
+                                IsByRef = false, Index = ins.B, TypeEnum = (int)ins.Imm
+                            };
+                        }
+                        // older builds: struct19_[A] = object-slot reference to obj[B]; the descriptor is
+                        // only used by ExCall17 / ExCall20, resolved statically in the pre-pass.
                         break;
                     case RegVmRole.ExCall17:
                     {
@@ -382,6 +444,16 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             public Local ObjTemp;
             public Dictionary<int, Instruction> Labels;
             public Dictionary<int, int> Descriptors;
+            public bool GenericOwner;
+            public MethodDef Stub;
+            public Dictionary<int, DescRef> DescMap;
+        }
+
+        private sealed class DescRef
+        {
+            public bool IsByRef;
+            public int Index;      // formal parameter index for byref, or VM register for value descriptors
+            public int TypeEnum;   // VM type enum (11 = int32)
         }
 
         private static int ResolveDescriptor(EmitContext ctx, int slot)
@@ -667,6 +739,114 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
         {
             c.Add(Instruction.Create(OpCodes.Ldloc, r));
             EmitInt(c, idx);
+        }
+
+        private static int TypeEnumOf(TypeSig sig)
+        {
+            if (sig == null)
+                return 11;
+            if (sig is ByRefSig br)
+                sig = br.Next;
+            switch (sig.ElementType)
+            {
+                case ElementType.I1: return 0;
+                case ElementType.I2: return 5;
+                case ElementType.I4: return 11;
+                case ElementType.I8: return 2;
+                case ElementType.U1: return 15;
+                case ElementType.U2: return 14;
+                case ElementType.U4: return 7;
+                case ElementType.U8: return 6;
+                case ElementType.R4: return 9;
+                case ElementType.R8: return 13;
+                case ElementType.Boolean: return 12;
+                default: return 11;
+            }
+        }
+
+        private static void EmitNormalizeType(IList<Instruction> c, int typeEnum)
+        {
+            switch (typeEnum)
+            {
+                case 11:
+                case 7:
+                case 5:
+                case 14:
+                case 0:
+                case 15:
+                case 12:
+                    c.Add(Instruction.Create(OpCodes.Conv_I4));
+                    c.Add(Instruction.Create(OpCodes.Conv_I8));
+                    break;
+            }
+        }
+
+        private static void EmitDescRead(EmitContext ctx, int descSlot, int destReg)
+        {
+            var c = ctx.Body.Instructions;
+            if (!ctx.DescMap.TryGetValue(descSlot, out var d))
+                throw new InvalidOperationException($"descriptor slot {descSlot} is not defined.");
+            BeginStoreReg(c, ctx.R, destReg);
+            if (d.IsByRef)
+            {
+                var ps = ctx.Stub.MethodSig.Params[d.Index];
+                var elem = ps is ByRefSig br ? br.Next : ps;
+                c.Add(Instruction.Create(OpCodes.Ldarg, ctx.Stub.Parameters[d.Index]));
+                switch (elem.ElementType)
+                {
+                    case ElementType.I4: c.Add(Instruction.Create(OpCodes.Ldind_I4)); break;
+                    case ElementType.I8: c.Add(Instruction.Create(OpCodes.Ldind_I8)); break;
+                    case ElementType.U1: c.Add(Instruction.Create(OpCodes.Ldind_U1)); break;
+                    case ElementType.I1: c.Add(Instruction.Create(OpCodes.Ldind_I1)); break;
+                    case ElementType.U2: c.Add(Instruction.Create(OpCodes.Ldind_U2)); break;
+                    case ElementType.I2: c.Add(Instruction.Create(OpCodes.Ldind_I2)); break;
+                    case ElementType.R4: c.Add(Instruction.Create(OpCodes.Ldind_R4)); c.Add(Instruction.Create(OpCodes.Conv_I8)); break;
+                    default:
+                        c.Add(Instruction.Create(OpCodes.Ldobj, elem.ToTypeDefOrRef()));
+                        break;
+                }
+                c.Add(Instruction.Create(OpCodes.Conv_I8));
+            }
+            else
+            {
+                LoadReg(c, ctx.R, d.Index);
+            }
+            c.Add(Instruction.Create(OpCodes.Stelem_I8));
+        }
+
+        private static void EmitDescConvert(EmitContext ctx, RegVmInsn ins)
+        {
+            var c = ctx.Body.Instructions;
+            if (!ctx.DescMap.TryGetValue(ins.B, out var d))
+                throw new InvalidOperationException($"descriptor slot {ins.B} is not defined.");
+            BeginStoreReg(c, ctx.R, ins.A);
+            LoadReg(c, ctx.R, ins.C);
+            EmitNormalizeType(c, d.TypeEnum);
+            c.Add(Instruction.Create(OpCodes.Stelem_I8));
+            // write the converted value back through the descriptor
+            if (d.IsByRef)
+            {
+                var ps = ctx.Stub.MethodSig.Params[d.Index];
+                var elem = ps is ByRefSig br ? br.Next : ps;
+                c.Add(Instruction.Create(OpCodes.Ldarg, ctx.Stub.Parameters[d.Index]));
+                LoadReg(c, ctx.R, ins.A);
+                switch (elem.ElementType)
+                {
+                    case ElementType.I4: c.Add(Instruction.Create(OpCodes.Conv_I4)); c.Add(Instruction.Create(OpCodes.Stind_I4)); break;
+                    case ElementType.I8: c.Add(Instruction.Create(OpCodes.Stind_I8)); break;
+                    case ElementType.U1: c.Add(Instruction.Create(OpCodes.Conv_U1)); c.Add(Instruction.Create(OpCodes.Stind_I1)); break;
+                    case ElementType.I1: c.Add(Instruction.Create(OpCodes.Conv_I1)); c.Add(Instruction.Create(OpCodes.Stind_I1)); break;
+                    case ElementType.U2: c.Add(Instruction.Create(OpCodes.Conv_U2)); c.Add(Instruction.Create(OpCodes.Stind_I2)); break;
+                    case ElementType.I2: c.Add(Instruction.Create(OpCodes.Conv_I2)); c.Add(Instruction.Create(OpCodes.Stind_I2)); break;
+                    default: c.Add(Instruction.Create(OpCodes.Stobj, elem.ToTypeDefOrRef())); break;
+                }
+            }
+            else
+            {
+                BeginStoreReg(c, ctx.R, d.Index);
+                LoadReg(c, ctx.R, ins.A);
+                c.Add(Instruction.Create(OpCodes.Stelem_I8));
+            }
         }
 
         private static void EmitReturnObject(EmitContext ctx, MethodDef stub, int objSlot)
@@ -1309,32 +1489,51 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             if (ctx.Program.CallSites == null || siteIndex < 0 || siteIndex >= ctx.Program.CallSites.Length)
                 throw new InvalidOperationException($"bad call site index {siteIndex}.");
             var site = ctx.Program.CallSites[siteIndex];
-            var target = ctx.Program.Targets[site.Target];
-            if (target.WrapperName == null)
-                throw new InvalidOperationException($"call target {site.Target} has no delegate.");
+            MethodDef wrapper;
+            int argCount, objArgMask, returnKind;
+            var isGenericTarget = site.TargetSlot >= 0;
+            if (isGenericTarget)
+            {
+                if (ctx.Program.GenericTargets == null ||
+                    !ctx.Program.GenericTargets.TryGetValue(site.TargetSlot, out var gt) || gt.Wrapper == null)
+                    throw new InvalidOperationException($"generic call target slot {site.TargetSlot} not resolved.");
+                wrapper = gt.Wrapper;
+                argCount = gt.ArgCount;
+                objArgMask = gt.ObjArgMask;
+                returnKind = gt.ReturnKind;
+            }
+            else
+            {
+                var target = ctx.Program.Targets[site.Target];
+                if (target.WrapperName == null)
+                    throw new InvalidOperationException($"call target {site.Target} has no delegate.");
+                wrapper = ctx.Module.GetTypes().SelectMany(t => t.Methods)
+                    .FirstOrDefault(m => m.Name == target.WrapperName && m.IsStatic && m.HasBody);
+                if (wrapper == null)
+                    throw new InvalidOperationException($"wrapper {target.WrapperName} not found in module.");
+                argCount = target.ArgCount;
+                objArgMask = target.ObjArgMask;
+                returnKind = target.ReturnKind;
+            }
 
-            var wrapper = ctx.Module.GetTypes().SelectMany(t => t.Methods)
-                .FirstOrDefault(m => m.Name == target.WrapperName && m.IsStatic && m.HasBody);
-            if (wrapper == null)
-                throw new InvalidOperationException($"wrapper {target.WrapperName} not found in module.");
-            if (wrapper.MethodSig.Params.Count != 1 + target.ArgCount)
-                throw new InvalidOperationException($"wrapper {target.WrapperName} signature mismatch.");
+            if (wrapper.MethodSig.Params.Count != 1 + argCount)
+                throw new InvalidOperationException($"wrapper {wrapper.Name} signature mismatch.");
 
             // Class17.method_3() (the object-argument mask) selects the delegate family: with a non-zero mask
             // the VM boxes every argument into a Struct7(long, object); with a zero mask it calls the plain
             // (object, long, ...) wrapper.
-            var boxed = target.ObjArgMask != 0;
+            var boxed = objArgMask != 0;
             MethodDef struct7Ctor = null;
-            if (boxed && target.ArgCount > 0)
+            if (boxed && argCount > 0)
             {
                 struct7Ctor = ResolveStruct7Ctor(ctx.Module);
                 if (struct7Ctor == null)
                     throw new InvalidOperationException("Struct7(long, object) constructor not found.");
             }
 
-            if (target.ReturnKind == 2)
+            if (returnKind == 2)
                 BeginStoreReg(c, ctx.R, site.Dest);
-            else if (target.ReturnKind == 1)
+            else if (returnKind == 1)
             {
                 c.Add(Instruction.Create(OpCodes.Ldloc, ctx.Obj));
                 EmitInt(c, site.Dest);
@@ -1349,7 +1548,7 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                 c.Add(Instruction.Create(OpCodes.Ldelem_Ref));
             }
 
-            for (var i = 0; i < target.ArgCount; i++)
+            for (var i = 0; i < argCount; i++)
             {
                 var src = i < site.Args.Length ? site.Args[i] : 0;
                 if (!boxed)
@@ -1358,7 +1557,7 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                     continue;
                 }
 
-                if ((target.ObjArgMask & (1 << i)) != 0)
+                if ((objArgMask & (1 << i)) != 0)
                 {
                     c.Add(Instruction.Create(OpCodes.Ldc_I8, 0L));
                     c.Add(Instruction.Create(OpCodes.Ldloc, ctx.Obj));
@@ -1374,14 +1573,30 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                 c.Add(Instruction.Create(OpCodes.Newobj, struct7Ctor));
             }
 
-            c.Add(Instruction.Create(OpCodes.Call, wrapper));
+            if (isGenericTarget && wrapper.HasGenericParameters && stubHasGenericParams(ctx))
+            {
+                var gargs = new TypeSig[wrapper.GenericParameters.Count];
+                for (var gi = 0; gi < gargs.Length; gi++)
+                    gargs[gi] = new GenericMVar(gi);
+                c.Add(Instruction.Create(OpCodes.Call,
+                    new MethodSpecUser(wrapper, new GenericInstMethodSig(gargs))));
+            }
+            else
+            {
+                c.Add(Instruction.Create(OpCodes.Call, wrapper));
+            }
 
-            if (target.ReturnKind == 2)
+            if (returnKind == 2)
                 c.Add(Instruction.Create(OpCodes.Stelem_I8));
-            else if (target.ReturnKind == 1)
+            else if (returnKind == 1)
                 c.Add(Instruction.Create(OpCodes.Stelem_Ref));
             else if (wrapper.MethodSig.RetType.ElementType != ElementType.Void)
                 c.Add(Instruction.Create(OpCodes.Pop));
+        }
+
+        private static bool stubHasGenericParams(EmitContext ctx)
+        {
+            return ctx.GenericOwner;
         }
 
         private static MethodDef ResolveStruct7Ctor(ModuleDef module)

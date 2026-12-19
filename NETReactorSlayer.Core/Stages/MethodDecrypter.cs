@@ -526,6 +526,10 @@ namespace NETReactorSlayer.Core.Stages
 
                 var dumpedMethods = new DumpedMethods();
                 var unrestored = new List<uint>();
+                var nbDbg = Environment.GetEnvironmentVariable("NE_DEBUG_NB") == "1";
+                if (nbDbg)
+                    foreach (var e in entries)
+                        Console.WriteLine($"[nb] entry rva=0x{e.Rva:x} len={e.Data.Length} full={e.FullBody} flags={(e.Data.Length >= 2 ? BitConverter.ToUInt16(e.Data, 0).ToString("x4") : "-")} codeSize={(e.Data.Length >= 8 ? BitConverter.ToInt32(e.Data, 4).ToString() : "-")}");
                 foreach (var (rva, data, fullBody) in entries)
                     try
                     {
@@ -543,8 +547,13 @@ namespace NETReactorSlayer.Core.Stages
                         // table, so a method with try/catch/finally cannot be rebuilt from this resource alone. Its
                         // handler table is only assembled in memory by NE's loader, so recover it dynamically
                         // (unless --static-only); failing that, keep the stub and report the method.
-                        if (data.Length >= 12 && (BitConverter.ToUInt16(data, 0) & 0x08) != 0 &&
-                            12 + BitConverter.ToInt32(data, 4) >= data.Length)
+                        // The fat header is 12 bytes and the dropped EH section leaves only <4 bytes of alignment
+                        // padding after the IL code, so a "more sections" body with a tail shorter than a section
+                        // header (4 bytes) has no handler table stored.
+                        var moreSects = data.Length >= 12 && (data[0] & 3) == 3 &&
+                                        (BitConverter.ToUInt16(data, 0) & 0x08) != 0;
+                        var tail = moreSects ? data.Length - 12 - BitConverter.ToInt32(data, 4) : 0;
+                        if (moreSects && tail < 4)
                         {
                             var recovered = Context.Options.StaticOnly ? null : TryRecoverEhBody(token);
                             if (recovered == null)
@@ -630,20 +639,29 @@ namespace NETReactorSlayer.Core.Stages
         // failure returns null and the method keeps its stub. Not used under --static-only.
         private byte[] TryRecoverEhBody(uint token)
         {
+            var dbg = Environment.GetEnvironmentVariable("NE_DEBUG_NB") == "1";
             if (_loaderFailed || Context.Assembly == null)
+            {
+                if (dbg) Console.WriteLine($"[nb] {token:x8}: skipped loaderFailed={_loaderFailed} asm={(Context.Assembly == null ? "null" : "ok")}");
                 return null;
+            }
             try
             {
                 var module = Context.Assembly.ManifestModule;
                 if (!_loaderRan)
                 {
-                    System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(module.ModuleHandle);
+                    try { System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(module.ModuleHandle); }
+                    catch (Exception ex) { if (dbg) Console.WriteLine("[nb] module cctor threw: " + ex); throw; }
                     _loaderRan = true;
                 }
 
                 var body = module.ResolveMethod((int)token)?.GetMethodBody();
                 var il = body?.GetILAsByteArray();
-                if (il == null)
+                if (dbg) Console.WriteLine($"[nb] {token:x8}: il={(il == null ? "null" : il.Length.ToString())} clauses={(body == null ? -1 : body.ExceptionHandlingClauses.Count)} locals={(body == null ? -1 : body.LocalVariables.Count)}");
+                // The loader may not have patched the in-memory body (e.g. the net6 CLI cannot run NE's
+                // JIT hook): GetMethodBody then returns the on-disk stub (nop nop ldnull ret) with no clauses.
+                // Never treat that stub as the recovered body.
+                if (il == null || il.Length <= 4 || body.ExceptionHandlingClauses.Count == 0)
                     return null;
 
                 var eh = new List<byte>();
@@ -708,8 +726,9 @@ namespace NETReactorSlayer.Core.Stages
 
                 return result.ToArray();
             }
-            catch
+            catch (Exception ex)
             {
+                if (dbg) Console.WriteLine($"[nb] {token:x8}: recovery failed: {ex.GetType().Name}: {ex.Message}");
                 _loaderFailed = true; // if the loader cannot run (anti-tamper, platform), do not retry per method
                 return null;
             }

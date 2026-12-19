@@ -126,12 +126,31 @@ namespace NETReactorSlayer.Core.Stages
                     if (roles == null)
                         throw new InvalidOperationException("no known handler map covers this VM runtime copy.");
                     RegVmDecoder.DecodeControl(program, decoded, roles, roles == RegVmRoleMap.ProfileE);
-                    if (Environment.GetEnvironmentVariable("NE_DEBUG_VM") == "1")
+                    if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NE_DEBUG_VM")))
                     {
                         var hist = program.Insns.GroupBy(x => roles[x.Handler]).OrderBy(g => g.Key)
                             .Select(g => $"{g.Key}x{g.Count()}");
                         Console.WriteLine($"vm#{id} insns={program.Insns.Length} regs={program.RegCount} longArgs={program.LongArgCount} obj={program.ObjCount} key0={program.Key0:x} key64={program.Key64:x} mask8={program.Mask8} kinds=[{string.Join(",", program.ArgKinds ?? new int[0])}] roles: {string.Join(" ", hist)}");
+                        if (Environment.GetEnvironmentVariable("NE_DEBUG_VM") == "2")
+                        {
+                            for (var k = 0; k < program.Insns.Length; k++)
+                            {
+                                var ins = program.Insns[k];
+                                var extra = "";
+                                if (roles[ins.Handler] == RegVmRole.Branch)
+                                    extra = $" kind={decoded.BranchKind[k]} target={decoded.BranchTarget[k]} table={decoded.BranchTable[k]}";
+                                if (roles[ins.Handler] == RegVmRole.Alu)
+                                    extra = decoded.AluImmForm[k]
+                                        ? $" alu=imm idx={decoded.AluImmIndex[k]} word={decoded.AluWord[k]:x}"
+                                        : $" alu=reg word={decoded.AluWord[k]:x}";
+                                Console.WriteLine($"  [{k}] {roles[ins.Handler]} A={ins.A} B={ins.B} C={ins.C} D={ins.D} imm={ins.Imm}{extra}");
+                            }
+                        }
                     }
+                    if (program.CallSites != null && program.CallSites.Any(x => x.TargetSlot >= 0) &&
+                        method.Body != null && method.MethodSig != null &&
+                        program.ArgKinds != null && program.ArgKinds.Length > method.MethodSig.Params.Count)
+                        AttachGenericTargets(method, program);
                     var body = RegVmTranslator.Translate(method, program, decoded, roles, module);
                     method.FreeMethodBody();
                     method.Body = body;
@@ -155,6 +174,52 @@ namespace NETReactorSlayer.Core.Stages
                 foreach (var line in failed.Take(5))
                     context.Logger.Warn("  " + line);
             }
+        }
+
+
+        private static void AttachGenericTargets(MethodDef method, RegVmProgram program)
+        {
+            var wrappers = method.Body.Instructions
+                .Where(i => i.OpCode.Code == Code.Ldftn &&
+                            (i.Operand is MethodDef || (i.Operand is MethodSpec ms && ms.Method is MethodDef)))
+                .Select(i => i.Operand is MethodSpec ms2 ? (MethodDef)ms2.Method : (MethodDef)i.Operand)
+                .ToList();
+            if (wrappers.Count == 0)
+                return;
+            var hiddenSlots = new List<int>();
+            var objIdx = 0;
+            for (var i = 0; i < program.ArgKinds.Length; i++)
+            {
+                if (program.ArgKinds[i] != 2)
+                    continue;
+                var slot = objIdx < program.ObjArgSlots.Length ? program.ObjArgSlots[objIdx] : -1;
+                objIdx++;
+                if (i >= method.MethodSig.Params.Count)
+                    hiddenSlots.Add(slot);
+            }
+
+            // hidden arg 0 is default(T); the following hidden args are the delegate wrappers
+            var targets = new Dictionary<int, RegVmGenericTarget>();
+            for (var i = 0; i < wrappers.Count && i + 1 < hiddenSlots.Count; i++)
+            {
+                var w = wrappers[i];
+                var ps = w.MethodSig.Params;
+                var mask = 0;
+                for (var j = 1; j < ps.Count; j++)
+                    if (ps[j].ElementType == ElementType.ValueType)
+                        mask |= 1 << (j - 1);
+                var ret = w.MethodSig.RetType.ElementType;
+                targets[hiddenSlots[i + 1]] = new RegVmGenericTarget
+                {
+                    Wrapper = w,
+                    ArgCount = ps.Count - 1,
+                    ObjArgMask = mask,
+                    ReturnKind = ret == ElementType.Void ? 0 :
+                        ret == ElementType.Object || ret == ElementType.String || ret == ElementType.Class ? 1 : 2
+                };
+            }
+
+            program.GenericTargets = targets;
         }
 
         private static int FindVmId(MethodDef method, HashSet<TypeDef> dispatchers,

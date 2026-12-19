@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using dnlib.DotNet;
 
 namespace NETReactorSlayer.Core.Virtualization.RegVm
 {
@@ -27,6 +29,15 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
         public int Dest;
         public int ObjSlot;
         public int[] Args;
+        public int TargetSlot = -1;
+    }
+
+    internal sealed class RegVmGenericTarget
+    {
+        public MethodDef Wrapper;
+        public int ArgCount;
+        public int ObjArgMask;
+        public int ReturnKind;
     }
 
     internal sealed class RegVmTarget
@@ -220,10 +231,12 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
         public int ExceptionSlots;
         public int[] LongArgRegs;
         public int[] ObjArgSlots;
+        public int[] ByRefSlots;
         public int[] ArgKinds;
         public object[] Constants;
         public object[] RuntimeObjects;
         public RegVmCallSite[] CallSites;
+        public Dictionary<int, RegVmGenericTarget> GenericTargets;
         public RegVmTarget[] Targets;
         public RegVmCallback[] Callbacks;
         public RegVmCallback[] Class41Callbacks;

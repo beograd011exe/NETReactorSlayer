@@ -332,7 +332,8 @@ namespace NETReactorSlayer.Core.Stages
                 .SelectMany(type => (from x in type.Methods where x.HasBody && x.Body.HasInstructions select x))
                 .ToArray();
 
-            StacktracePatcher.Patch();
+            if (Environment.GetEnvironmentVariable("NE_NO_STRPATCH") != "1")
+                StacktracePatcher.Patch();
             try
             {
                 // NET Reactor 7.x computes each string key from the previous decrypted string's Length and buries
@@ -405,6 +406,8 @@ namespace NETReactorSlayer.Core.Stages
                                     firstFailure ??= ex is TargetInvocationException { InnerException: { } inner }
                                         ? inner
                                         : ex;
+                                    if (Environment.GetEnvironmentVariable("NE_DEBUG_STR") == "1" && failures <= 3)
+                                        Console.WriteLine($"[dbg] key={method.Body.Instructions[i].GetLdcI4Value()} method={methodDef.FullName} -> {ex}");
                                 }
 
                                 continue;
