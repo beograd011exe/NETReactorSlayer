@@ -7,7 +7,7 @@
 
 NETReactorSlayer++ is an open source (GPLv3) deobfuscator and unpacker for [Eziriz .NET Reactor](https://www.eziriz.com/reactor_download.htm) — an enhanced fork of [NETReactorSlayer](https://github.com/SychicBoy/NETReactorSlayer) by SychicBoy / CodeStrikers.org.
 
-It modernises the deobfuscator and adds full support for **.NET Reactor 7.7.2**, including its **register-based code-virtualization VM**, **NecroBit 7.x** encrypted method bodies, RSA anti-tamper, and a **version / protection profiler** that reports what a protected assembly was built with. All changes are GPLv3-compatible and the original copyright notices are preserved.
+It modernises the deobfuscator and adds full support for **.NET Reactor 7.7.2 and 7.7.5.0**, including their **register-based code-virtualization VM**, **NecroBit 7.x** encrypted method bodies, RSA anti-tamper, and a **version / protection profiler** that reports what a protected assembly was built with. All changes are GPLv3-compatible and the original copyright notices are preserved.
 
 <br />
 
@@ -44,7 +44,7 @@ GUI             |  CLI
 
 | Generation | What is supported |
 |---|---|
-| **7.7.2** | Register-based VM devirtualization, NecroBit 7.x body table (incl. exception-handler methods), RSA signature anti-tamper, string decryption (static + dynamic), resource decryption, control-flow flattening, proxy calls / hidden calls, token obfuscation, renaming. |
+| **7.7.2 / 7.7.5.0** | Register-based VM devirtualization, NecroBit 7.x body table (incl. exception-handler methods), RSA signature anti-tamper, string decryption (static + dynamic), resource decryption, control-flow flattening, proxy calls / hidden calls, token obfuscation, renaming. |
 | **7.x** | NecroBit 7.x bodies, anti-tamper, string/resource/proxy/token/control-flow passes. |
 | **6.x** | Legacy stack-VM devirtualizer, NecroBit (native body path), encrypted resources/strings, proxy calls, control flow, token decryption, boolean decryption. |
 
@@ -52,7 +52,7 @@ GUI             |  CLI
 
 | Feature | What the slayer does |
 |---|---|
-| **Code virtualization (7.7.2 register VM)** | Dumps the VM programs from the running runtime, decodes the per-instruction keystream offline, and translates each virtualized method back to IL. Handles per-build randomized handler numbers, the plaintext semantic opcode stream, per-build operand scrambling, `int`/`long`/`ulong`/`double` arguments, byref/out parameters, generic methods with hidden arguments, jump-table switches, call sites/callbacks, and structured `try`/`catch`/`finally` handlers. |
+| **Code virtualization (7.7.2 / 7.7.5.0 register VM)** | Dumps the VM programs from the running runtime, decodes the per-instruction keystream offline, and translates each virtualized method back to IL. Handles per-build randomized handler numbers, the plaintext semantic opcode stream, per-build operand scrambling, `int`/`long`/`ulong`/`double` arguments, byref/out parameters, generic methods with hidden arguments, jump-table switches, call sites/callbacks, and structured `try`/`catch`/`finally` handlers. |
 | **Code virtualization (6.x stack VM)** | Parses the embedded VM module and restores virtualized method bodies. |
 | **NecroBit** | Restores encrypted method bodies from the body table (`DumpedMethodsRestorer`). 7.x builds with exception-handler methods are recovered dynamically from the loaded module. Native-code initializers are neutralised. |
 | **Anti-tamper / anti-debug** | Blanks the anti-tamper check and its native initializers; neutralises RSA/DSA signature gates (`VerifyHash` / `VerifyData` / `VerifySignature` wrappers) used by `virtualization_protect_other_features`. |
@@ -71,7 +71,7 @@ GUI             |  CLI
 Stages run in this order (each can be disabled individually):
 
 ```
-CodeVirtualization (6.x VM) -> MethodDecrypter (NecroBit) -> RegisterVmDevirtualizer (7.7.2 VM)
+CodeVirtualization (6.x VM) -> MethodDecrypter (NecroBit) -> RegisterVmDevirtualizer (7.7.2/7.7.5 VM)
 -> ControlFlowDeobfuscator -> AntiManipulationPatcher -> MethodInliner -> ProxyCallFixer
 -> StringDecrypter -> ResourceResolver -> AssemblyResolver -> CosturaDumper
 -> TokenDeobfuscator -> BooleanDecrypter -> MethodInliner -> StrongNamePatcher
@@ -80,13 +80,15 @@ CodeVirtualization (6.x VM) -> MethodDecrypter (NecroBit) -> RegisterVmDevirtual
 
 Devirtualization runs first so every later pass (strings, control flow, cleanup, renaming) sees ordinary IL.
 
+Both 7.7.2 and 7.7.5.0 were validated with maximal protection profiles (NecroBit 7.x body table, virtualization of other features, massive control flow, encrypted strings/resources, hidden calls, unprintable naming). The 7.7.5.0 sample `TestApp_Secure` includes a string-decrypter VM with an identity operand permutation and no handler-map coverage; it is handled by the semantic opcode path.
+
 ---
 
 ## How it works
 
-### Register-VM devirtualization (NET Reactor 7.7.2)
+### Register-VM devirtualization (NET Reactor 7.7.2 / 7.7.5.0)
 
-NET Reactor 7.7.2 replaces a protected method body with a stub that calls its own obfuscated runtime. That runtime embeds one **VM program per virtualized method**, kept in an encrypted/encoded instruction stream plus metadata tables (registers, object slots, constants, call sites, targets, callbacks, jump tables, exception table, keys).
+NET Reactor 7.7.2 and 7.7.5.0 replace a protected method body with a stub that calls its own obfuscated runtime. That runtime embeds one **VM program per virtualized method**, kept in an encrypted/encoded instruction stream plus metadata tables (registers, object slots, constants, call sites, targets, callbacks, jump tables, exception table, keys).
 
 The devirtualizer (`NETReactorSlayer.Core/Virtualization/RegVm/`):
 
@@ -122,7 +124,7 @@ Every run ends with a one-line profile summary of the analysed target, and `--pr
 The report records:
 
 - target path / size / SHA-256, static-only and native-stub flags
-- detected **.NET Reactor generation** (`7.7.2`, `7.x`, `6.9`, `6.5`, `6.x`, `unknown`): register-VM runtime copies identify 7.7.2; the 7.x body table identifies 7.x; for legacy NecroBit the **resource decrypter signature** is used — `V69` IL ⇒ 6.9, `V6X` ⇒ 6.5; if neither can be pinned the family is reported as `6.x`.
+- detected **.NET Reactor generation** (`7.7.2`, `7.x`, `6.9`, `6.5`, `6.x`, `unknown`): register-VM runtime copies identify the 7.7.2/7.7.5 family (the runtime copy is shape-identical in 7.7.5.0, so the profile reports `7.7.2`); the 7.x body table identifies 7.x; for legacy NecroBit the **resource decrypter signature** is used — `V69` IL ⇒ 6.9, `V6X` ⇒ 6.5; if neither can be pinned the family is reported as `6.x`.
 - **register VM** profile: kind (`semantic`, `copyD`, `copyE`), operand order (`CABD`, `DCAB`, …), program count, methods restored / failed
 - **stack VM** detection and restored count
 - **NecroBit** generation (`7.x body table` / `legacy native`) and restored body count
@@ -186,7 +188,7 @@ Binaries are produced for `net48`, `net6.0` and `netcoreapp3.1` (plus x64 builds
 | Option | Default | Description |
 |---|---|---|
 | `--dec-methods BOOL` | True | Decrypt NecroBit method bodies. |
-| `--devirt BOOL` | True | Restore code-virtualized (VM) method bodies (6.x stack VM and 7.7.2 register VM). |
+| `--devirt BOOL` | True | Restore code-virtualized (VM) method bodies (6.x stack VM and 7.7.2 / 7.7.5.0 register VM). |
 | `--fix-proxy BOOL` | True | Fix proxied / hidden calls. |
 | `--dec-strings BOOL` | True | Decrypt strings (static resource + dynamic fallback). |
 | `--dec-rsrc BOOL` | True | Decrypt assembly resources. |
@@ -288,7 +290,7 @@ The project folders and namespaces keep their historical `NETReactorSlayer.*` na
 src/
   NETReactorSlayer.Core/            core deobfuscation engine
     Stages/                         pipeline stages (18 stages, see above)
-    Virtualization/RegVm/           7.7.2 register-VM loader, decoder, role profiles, translator
+    Virtualization/RegVm/           7.7.2 / 7.7.5.0 register-VM loader, decoder, role profiles, translator
     Profiling/                      ProtectionProfile (version / feature report)
     Helper/                         dnlib helpers, string/resource decrypters, NecroBit parsing, ...
   NETReactorSlayer.CLI/             console front-end

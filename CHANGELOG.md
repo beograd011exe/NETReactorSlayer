@@ -8,6 +8,8 @@ All releases are documented in this file.
 - .NET Reactor 7.7.2 register-VM devirtualizer: per-build randomized handler numbers, semantic opcode stream, per-build operand scrambling, byref/out and generic arguments, 64-bit/double ALU, switch jump tables, call-site/callback targets, and structured `try`/`catch`/`finally` (`ExEntry`, kind-7 `endfinally`).
 - NecroBit 7.x body-table restore, including exception-handler methods recovered dynamically from the loaded module.
 - RSA/DSA signature anti-tamper neutralisation (wrappers for `VerifyHash` / `VerifyData` / `VerifySignature`).
+- Validated against maximal .NET Reactor **7.7.5.0** protection profiles (incl. the `TestApp_Secure` string-decrypter VM with identity operand permutation); register-VM runtime copies of 7.7.2 and 7.7.5.0 are shape-identical and reported as the 7.7.2 family.
+- Exact 6.x version detection from resource decrypter signatures (`V69` ⇒ 6.9, `V6X` ⇒ 6.5).
 - Version / protection profiling: one-line target profile summary and `--profile [FILE]` JSON report; versioned VM profiles (`semantic`, `copyD`, `copyE`).
 - `--static-only` mode (never load or execute the target), `--force-rename`, `--keep-max-stack`, `--preserve-all`.
 - GUI parity with every CLI option (devirtualizer, static-only, force-rename, profile report).
