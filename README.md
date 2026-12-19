@@ -321,21 +321,26 @@ src/
 
 ## Binaries / documentation
 
-Get the latest stable version from [GitHub releases](https://github.com/SychicBoy/NETReactorSlayer/releases/latest).  
-Check out the [Wiki](https://github.com/SychicBoy/NETReactorSlayer/wiki) for guides and information on how to use it.
+Get the latest stable version from [GitHub releases](https://github.com/beograd011exe/NETReactorSlayerPlusPlus/releases/latest).  
+Full build history and CI artifacts are available on the [Actions page](https://github.com/beograd011exe/NETReactorSlayerPlusPlus/actions).
 
 ## Contribution / donation
 
-Want to contribute to this project? Feel free to open a [pull request](https://github.com/SychicBoy/NETReactorSlayer/pulls).
+Want to contribute to this project? Feel free to open a [pull request](https://github.com/beograd011exe/NETReactorSlayerPlusPlus/pulls).
 
 <a href="https://codestrikers.sellix.io/"> <img src="https://user-images.githubusercontent.com/53654076/192194815-94455dd4-5a6d-4764-877e-f51c65da7d8c.png" width="200"></img> </a>
 
 ## Credits
 
-- Original project: [NETReactorSlayer](https://github.com/SychicBoy/NETReactorSlayer) by SychicBoy / [CodeStrikers.org](https://www.codestrikers.org)
-- [dnlib](https://github.com/0xd4d/dnlib)
-- [de4dot.blocks](https://github.com/de4dot/de4dot/tree/master/de4dot.blocks)
-- [Harmony](https://github.com/pardeike/Harmony)
+NETReactorSlayer++ stands on the work of others. In particular:
+
+- **Original project**: [NETReactorSlayer](https://github.com/SychicBoy/NETReactorSlayer) by SychicBoy / [CodeStrikers.org](https://www.codestrikers.org) —GPLv3; all original copyright notices are preserved.
+- **Fixed12 fork** (`NETReactorSlayer-6.4.0.0_Fixed12`) — `DecrypterV5` (NE trial-build resource layout), variable header-int count for newer method-body layouts, and decryption hardening (ported/rewritten for safety).
+- **Upstream PRs**: [#90](https://github.com/SychicBoy/NETReactorSlayer/pull/90) (new NE resource-decrypter pattern, `V69` signature), [#96](https://github.com/SychicBoy/NETReactorSlayer/pull/96) (resource decrypters split into separate files), [#109](https://github.com/SychicBoy/NETReactorSlayer/pull/109) (decryption hardening; only the source edits were taken, not the repo layout changes).
+- [dnlib](https://github.com/0xd4d/dnlib) — .NET metadata/PE reading and writing.
+- [de4dot.blocks](https://github.com/de4dot/de4dot/tree/master/de4dot.blocks) — block-level control-flow and string deobfuscation.
+- [Harmony](https://github.com/pardeike/Harmony) — runtime patching for dynamic decryptors and VM dumping.
+- Version-signature research and sample validation: beograd011exe (this fork).
 
 ## License
 
