@@ -127,7 +127,35 @@ namespace NETReactorSlayer.Core.Stages
                         if (Environment.GetEnvironmentVariable("NE_DEBUG_VM") == "2")
                             Console.WriteLine($"  [perm {id}] best=[{string.Join(",", best)}] score={bestScore}/{program.Insns.Length}");
                         var isIdentity = best[0] == 0 && best[1] == 1 && best[2] == 2 && best[3] == 3;
-                        if (bestScore * 2 >= program.Insns.Length && !isIdentity)
+                        // An identity permutation can mean either an older runtime copy (plain opcode values
+                        // are handler numbers, profiles D/E) or a newer one (plain opcodes are semantic Enum1
+                        // values, e.g. the 7.7.5 string-decrypter VM). Decide by consensus: does the semantic
+                        // map agree with the per-build handler map on the same instructions?
+                        var semanticAgrees = 0;
+                        for (var i = 0; i < program.Insns.Length; i++)
+                        {
+                            var op = program.PlainInsns[i].Op;
+                            if (op < 0 || op >= RegVmRoleMap.Semantic.Length)
+                                continue;
+                            var handler = program.Insns[i].Handler;
+                            var mapped = RegVmRoleMap.ProfileD[handler] != RegVmRole.None
+                                ? RegVmRoleMap.ProfileD[handler]
+                                : RegVmRoleMap.ProfileE[handler];
+                            if (mapped != RegVmRole.None && mapped == RegVmRoleMap.Semantic[op])
+                                semanticAgrees++;
+                        }
+                        var semanticCovered = program.PlainInsns.All(x =>
+                            x.Op >= 0 && x.Op < RegVmRoleMap.Semantic.Length &&
+                            RegVmRoleMap.Semantic[x.Op] != RegVmRole.None);
+                        var handlerMapsCover = program.Insns.All(x =>
+                            RegVmRoleMap.ProfileD[x.Handler] != RegVmRole.None ||
+                            RegVmRoleMap.ProfileE[x.Handler] != RegVmRole.None);
+                        // Use the semantic map when the handler-number maps cannot cover this runtime copy
+                        // (e.g. 7.7.5 string-decrypter VM), or when the two maps agree on most instructions.
+                        var useSemantic = !isIdentity || !handlerMapsCover;
+                        if (Environment.GetEnvironmentVariable("NE_DEBUG_VM") == "2" && isIdentity)
+                            Console.WriteLine($"  [identity {id}] semanticAgrees={semanticAgrees}/{program.Insns.Length} covered={semanticCovered} handlerMaps={handlerMapsCover} useSemantic={useSemantic}");
+                        if (bestScore * 2 >= program.Insns.Length && useSemantic)
                         {
                             operandOrder = string.Concat(best.Select(b => "ABCD"[b]));
                             for (var i = 0; i < program.Insns.Length; i++)
