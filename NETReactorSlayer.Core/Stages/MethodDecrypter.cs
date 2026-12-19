@@ -42,6 +42,11 @@ namespace NETReactorSlayer.Core.Stages
 
                 var bytes = _encryptedResource.Decrypt();
 
+                // The resource decrypter carries an easy-to-read version signature (V69 = 6.9-era IL,
+                // V6X = older 6.x). Record it so the profile can report the exact generation.
+                Context.Info.Profile.DecrypterKind = _encryptedResource.DecrypterKind;
+                Context.Info.Profile.DecrypterVersion = _encryptedResource.SignatureVersion;
+
                 if (!RestoreMethodsBody(bytes))
                     throw new InvalidOperationException();
 

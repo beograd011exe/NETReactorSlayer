@@ -45,6 +45,30 @@ namespace NETReactorSlayer.Tests
         }
 
         [Fact]
+        public void DecrypterSignaturePinsExactMinorVersion()
+        {
+            var v65 = new ProtectionProfile
+            {
+                NecroBitDetected = true,
+                NecroBitGeneration = "legacy native",
+                NecroBitBodiesRestored = 42,
+                DecrypterKind = "DecrypterV2",
+                DecrypterVersion = "V6X"
+            };
+            Assert.Equal("6.5", v65.ReactorVersion);
+            Assert.Contains(".NET Reactor 6.5", v65.Describe());
+            Assert.Contains("decrypter signature V6X", v65.Describe());
+            Assert.Contains("\"decrypter_version_hint\": \"6.5\"", v65.ToJson());
+
+            var v69 = new ProtectionProfile
+            {
+                NecroBitGeneration = "legacy native",
+                DecrypterVersion = "V69"
+            };
+            Assert.Equal("6.9", v69.ReactorVersion);
+        }
+
+        [Fact]
         public void ToJsonContainsProfileFields()
         {
             var profile = new ProtectionProfile

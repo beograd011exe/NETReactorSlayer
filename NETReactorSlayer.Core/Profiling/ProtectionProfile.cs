@@ -53,6 +53,21 @@ namespace NETReactorSlayer.Core.Profiling
         public bool NecroBitDetected { get; set; }
         public string NecroBitGeneration { get; set; }      // "7.x body table" | "legacy native"
         public int NecroBitBodiesRestored { get; set; }
+        public string DecrypterKind { get; set; }            // V1/V2/V3/V4/V5 resource decrypter variant
+        public string DecrypterVersion { get; set; }         // V69 (6.9-era) / V6X (older 6.x)
+
+        /// <summary>Fine-grained version hint from the resource decrypter signature.</summary>
+        public string DecrypterVersionHint
+        {
+            get
+            {
+                if (DecrypterVersion == "V69")
+                    return "6.9";
+                if (DecrypterVersion == "V6X")
+                    return "6.5";
+                return null;
+            }
+        }
 
         // ---- protection features -----------------------------------------------------------------------
         public bool AntiTamper { get; set; }
@@ -78,6 +93,8 @@ namespace NETReactorSlayer.Core.Profiling
                     return "7.7.2";
                 if (NecroBitGeneration == "7.x body table")
                     return "7.x";
+                if (DecrypterVersionHint != null)
+                    return DecrypterVersionHint;
                 if (NecroBitGeneration == "legacy native" || StackVmDetected)
                     return "6.x";
                 return "unknown";
@@ -139,6 +156,8 @@ namespace NETReactorSlayer.Core.Profiling
             if (NecroBitDetected)
                 sb.Append(" | NecroBit: ").Append(NecroBitGeneration ?? "unknown")
                     .Append(", ").Append(NecroBitBodiesRestored).Append(" body(ies) restored");
+            if (DecrypterVersionHint != null)
+                sb.Append(" (decrypter signature ").Append(DecrypterVersion).Append(")");
             var features = DetectedFeatures();
             if (features.Count > 0)
                 sb.Append(" | features: ").Append(string.Join(", ", features));
@@ -190,6 +209,9 @@ namespace NETReactorSlayer.Core.Profiling
             sb.Append("  \"necrobit\": {\n");
             sb.Append("    \"detected\": ").Append(NecroBitDetected ? "true" : "false").Append(",\n");
             Field(sb, "generation", NecroBitGeneration, true, 4);
+            Field(sb, "decrypter_kind", DecrypterKind, true, 4);
+            Field(sb, "decrypter_version", DecrypterVersion, true, 4);
+            Field(sb, "decrypter_version_hint", DecrypterVersionHint, true, 4);
             sb.Append("    \"bodies_restored\": ").Append(NecroBitBodiesRestored).Append("\n");
             sb.Append("  },\n");
             sb.Append("  \"features\": {\n");

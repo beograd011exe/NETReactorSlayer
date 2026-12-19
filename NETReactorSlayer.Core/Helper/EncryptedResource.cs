@@ -44,6 +44,20 @@ namespace NETReactorSlayer.Core.Helper
             EmbeddedResource = GetEncryptedResource(context);
         }
 
+        /// <summary>Decrypter variant matched for this resource (V1/V2/V3/V4/V5), used for version profiling.</summary>
+        public string DecrypterKind => Decrypter?.GetType().Name;
+
+        /// <summary>True when the decrypter IL carries the 6.9-era signature; false for the older 6.x layout.</summary>
+        public string SignatureVersion
+        {
+            get
+            {
+                var versionField = Decrypter?.GetType().GetField("_decrypterVersion",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                return versionField?.GetValue(Decrypter)?.ToString();
+            }
+        }
+
         public void Dispose()
         {
             Dispose(true);

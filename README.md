@@ -122,7 +122,7 @@ Every run ends with a one-line profile summary of the analysed target, and `--pr
 The report records:
 
 - target path / size / SHA-256, static-only and native-stub flags
-- detected **.NET Reactor generation** (`7.7.2`, `7.x`, `6.x`, `unknown`) derived from the observed runtime copy
+- detected **.NET Reactor generation** (`7.7.2`, `7.x`, `6.9`, `6.5`, `6.x`, `unknown`): register-VM runtime copies identify 7.7.2; the 7.x body table identifies 7.x; for legacy NecroBit the **resource decrypter signature** is used — `V69` IL ⇒ 6.9, `V6X` ⇒ 6.5; if neither can be pinned the family is reported as `6.x`.
 - **register VM** profile: kind (`semantic`, `copyD`, `copyE`), operand order (`CABD`, `DCAB`, …), program count, methods restored / failed
 - **stack VM** detection and restored count
 - **NecroBit** generation (`7.x body table` / `legacy native`) and restored body count
