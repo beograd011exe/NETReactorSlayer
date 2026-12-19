@@ -64,6 +64,24 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                         c.Add(Instruction.Create(OpCodes.Box, stub.MethodSig.Params[i].ToTypeDefOrRef()));
                     c.Add(Instruction.Create(OpCodes.Stelem_Ref));
                 }
+                else if (kind == 4 || kind == 5) // long / ulong
+                {
+                    var reg = program.LongArgRegs[longIdx++];
+                    BeginStoreReg(c, r, reg);
+                    c.Add(Instruction.Create(OpCodes.Ldarg, stub.Parameters[i]));
+                    c.Add(Instruction.Create(OpCodes.Stelem_I8));
+                }
+                else if (kind == 16) // double
+                {
+                    var reg = program.LongArgRegs[longIdx++];
+                    BeginStoreReg(c, r, reg);
+                    c.Add(Instruction.Create(OpCodes.Ldarg, stub.Parameters[i]));
+                    var bc = new TypeRefUser(module, "System", "BitConverter", module.CorLibTypes.AssemblyRef);
+                    var d2l = new MemberRefUser(module, "DoubleToInt64Bits",
+                        MethodSig.CreateStatic(module.CorLibTypes.Int64, module.CorLibTypes.Double), bc);
+                    c.Add(Instruction.Create(OpCodes.Call, d2l));
+                    c.Add(Instruction.Create(OpCodes.Stelem_I8));
+                }
                 else
                 {
                     throw new InvalidOperationException($"unsupported VM argument kind {kind}.");
@@ -254,6 +272,51 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                     case RegVmRole.RetVoid:
                         EmitReturnValue(ctx, stub, () => c.Add(Instruction.Create(OpCodes.Ldc_I8, 0L)));
                         break;
+                    case RegVmRole.ReturnObj:
+                        EmitReturnObject(ctx, stub, ins.B);
+                        break;
+                    case RegVmRole.F64Add:
+                    case RegVmRole.F64Sub:
+                    case RegVmRole.F64Mul:
+                    case RegVmRole.F64Div:
+                        EmitF64(ctx, ins, role);
+                        break;
+                    case RegVmRole.Rem64:
+                        BeginStoreReg(c, r, ins.A);
+                        LoadReg(c, r, ins.B);
+                        LoadReg(c, r, ins.C);
+                        c.Add(Instruction.Create(OpCodes.Rem_Un));
+                        c.Add(Instruction.Create(OpCodes.Stelem_I8));
+                        break;
+                    case RegVmRole.CallbackClass41Long:
+                        EmitCallbackClass41Long(ctx, ins);
+                        break;
+                    case RegVmRole.Callback3D:
+                        EmitCallback3D(ctx, ins);
+                        break;
+                    case RegVmRole.DescCopy:
+                    case RegVmRole.DescMatch:
+                        // descriptor bookkeeping for byref/exception arguments; not needed by the plain IL path
+                        break;
+                    case RegVmRole.ArrayGetObj:
+                    {
+                        var getValueArrayType = module.CorLibTypes.GetTypeRef("System", "Array");
+                        c.Add(Instruction.Create(OpCodes.Ldloc, obj));
+                        EmitInt(c, ins.A);
+                        c.Add(Instruction.Create(OpCodes.Ldloc, obj));
+                        EmitInt(c, ins.B);
+                        c.Add(Instruction.Create(OpCodes.Ldelem_Ref));
+                        c.Add(Instruction.Create(OpCodes.Castclass, getValueArrayType));
+                        LoadReg32(c, r, ins.C);
+                        c.Add(Instruction.Create(OpCodes.Callvirt, new MemberRefUser(module, "GetValue",
+                            MethodSig.CreateInstance(module.CorLibTypes.Object, module.CorLibTypes.Int32), getValueArrayType)));
+                        c.Add(Instruction.Create(OpCodes.Stelem_Ref));
+                        break;
+                    }
+                    case RegVmRole.ExEntry:
+                        throw new InvalidOperationException("VM exception-handler entry (ExEntry) is not translated yet.");
+                    case RegVmRole.Convert:
+                        throw new InvalidOperationException("VM typed conversion dispatcher (Convert) is not translated yet.");
                     case RegVmRole.Branch:
                         EmitBranch(ctx, k, ins);
                         break;
@@ -606,6 +669,87 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             EmitInt(c, idx);
         }
 
+        private static void EmitReturnObject(EmitContext ctx, MethodDef stub, int objSlot)
+        {
+            var c = ctx.Body.Instructions;
+            c.Add(Instruction.Create(OpCodes.Ldloc, ctx.Obj));
+            EmitInt(c, objSlot);
+            c.Add(Instruction.Create(OpCodes.Ldelem_Ref));
+            var ret = stub.MethodSig.RetType;
+            if (ret.ElementType == ElementType.Void)
+            {
+                c.Add(Instruction.Create(OpCodes.Pop));
+                c.Add(Instruction.Create(OpCodes.Ret));
+                return;
+            }
+
+            if (ret is TypeDefOrRefSig tdr)
+            {
+                if (ret.ElementType == ElementType.ValueType || ret.ElementType == ElementType.Var || ret.ElementType == ElementType.MVar)
+                    c.Add(Instruction.Create(OpCodes.Unbox_Any, tdr.TypeDefOrRef));
+                else if (ret.ElementType != ElementType.Object && ret.ElementType != ElementType.String)
+                    c.Add(Instruction.Create(OpCodes.Castclass, tdr.TypeDefOrRef));
+            }
+
+            c.Add(Instruction.Create(OpCodes.Ret));
+        }
+
+        private static MemberRefUser BitConverterMethod(EmitContext ctx, string name, TypeSig ret, TypeSig arg)
+        {
+            var bc = new TypeRefUser(ctx.Module, "System", "BitConverter", ctx.Module.CorLibTypes.AssemblyRef);
+            return new MemberRefUser(ctx.Module, name, MethodSig.CreateStatic(ret, arg), bc);
+        }
+
+        private static void EmitF64(EmitContext ctx, RegVmInsn ins, RegVmRole role)
+        {
+            var c = ctx.Body.Instructions;
+            var toDouble = BitConverterMethod(ctx, "Int64BitsToDouble", ctx.Module.CorLibTypes.Double,
+                ctx.Module.CorLibTypes.Int64);
+            var fromDouble = BitConverterMethod(ctx, "DoubleToInt64Bits", ctx.Module.CorLibTypes.Int64,
+                ctx.Module.CorLibTypes.Double);
+            BeginStoreReg(c, ctx.R, ins.A);
+            LoadReg(c, ctx.R, ins.B);
+            c.Add(Instruction.Create(OpCodes.Call, toDouble));
+            LoadReg(c, ctx.R, ins.C);
+            c.Add(Instruction.Create(OpCodes.Call, toDouble));
+            var op = role == RegVmRole.F64Add ? OpCodes.Add :
+                role == RegVmRole.F64Sub ? OpCodes.Sub :
+                role == RegVmRole.F64Mul ? OpCodes.Mul : OpCodes.Div;
+            c.Add(Instruction.Create(op));
+            c.Add(Instruction.Create(OpCodes.Call, fromDouble));
+            c.Add(Instruction.Create(OpCodes.Stelem_I8));
+        }
+
+        private static void EmitCallbackClass41Long(EmitContext ctx, RegVmInsn ins)
+        {
+            var c = ctx.Body.Instructions;
+            var target = ResolveCallback(ctx, ctx.Program.Class41Callbacks, (int)ins.Imm, 1);
+            c.Add(Instruction.Create(OpCodes.Ldloc, ctx.Obj));
+            EmitInt(c, ins.A);
+            LoadReg(c, ctx.R, ins.B);
+            c.Add(Instruction.Create(OpCodes.Call, target));
+            if (target.MethodSig.RetType.ElementType != ElementType.Object &&
+                target.MethodSig.RetType.ElementType != ElementType.String)
+                c.Add(Instruction.Create(OpCodes.Castclass, ctx.Module.CorLibTypes.Object.TypeDefOrRef));
+            c.Add(Instruction.Create(OpCodes.Stelem_Ref));
+        }
+
+        private static void EmitCallback3D(EmitContext ctx, RegVmInsn ins)
+        {
+            var c = ctx.Body.Instructions;
+            var target = ResolveCallback(ctx, ctx.Program.Callbacks, (int)ins.Imm, 3);
+            BeginStoreReg(c, ctx.R, ins.A);
+            LoadReg(c, ctx.R, ins.D);
+            c.Add(Instruction.Create(OpCodes.Stelem_I8));
+            c.Add(Instruction.Create(OpCodes.Ldloc, ctx.Obj));
+            EmitInt(c, ins.B);
+            c.Add(Instruction.Create(OpCodes.Ldelem_Ref));
+            LoadReg(c, ctx.R, ins.D);
+            c.Add(Instruction.Create(OpCodes.Call, target));
+            if (target.MethodSig.RetType.ElementType != ElementType.Void)
+                c.Add(Instruction.Create(OpCodes.Pop));
+        }
+
         private static void EmitReturnValue(EmitContext ctx, MethodDef stub, Action pushValue)
         {
             var c = ctx.Body.Instructions;
@@ -617,7 +761,7 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             }
 
             pushValue();
-            ConvertFromLong(c, ret);
+            ConvertFromLong(c, ret, ctx.Module);
             c.Add(Instruction.Create(OpCodes.Ret));
         }
 
@@ -635,10 +779,17 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             c.Add(Instruction.Create(OpCodes.Ret));
         }
 
-        private static void ConvertFromLong(IList<Instruction> c, TypeSig ret)
+        private static void ConvertFromLong(IList<Instruction> c, TypeSig ret, ModuleDef module)
         {
             switch (ret.ElementType)
             {
+                case ElementType.R8:
+                {
+                    var bc = new TypeRefUser(module, "System", "BitConverter", module.CorLibTypes.AssemblyRef);
+                    c.Add(Instruction.Create(OpCodes.Call, new MemberRefUser(module, "Int64BitsToDouble",
+                        MethodSig.CreateStatic(module.CorLibTypes.Double, module.CorLibTypes.Int64), bc)));
+                    return;
+                }
                 case ElementType.I8:
                 case ElementType.U8:
                     return;
@@ -806,7 +957,57 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                         var (ax, ay, az) = Sel38(selA, ins.B, ins.C, ins.D);
                         var aw = PickHi(w, ax, ay, az);
                         BeginStoreReg(c, ctx.R, ins.A);
-                        if (is64)
+                        if ((w & 0x80000000000000UL) != 0)
+                        {
+                            // newer builds: op1(x, y) and op2(z, w4) are independent, then combined by op3.
+                            var w4 = (int)((w & 0x7FFFFFFF000000UL) >> 24);
+                            if (is64)
+                            {
+                                if (inv)
+                                {
+                                    LoadReg(c, ctx.R, ax);
+                                    LoadReg(c, ctx.R, ay);
+                                    c.Add(Instruction.Create(BinaryOpcode(op1)));
+                                    LoadReg(c, ctx.R, az);
+                                    LoadReg(c, ctx.R, w4);
+                                    c.Add(Instruction.Create(BinaryOpcode(op2)));
+                                }
+                                else
+                                {
+                                    LoadReg(c, ctx.R, az);
+                                    LoadReg(c, ctx.R, w4);
+                                    c.Add(Instruction.Create(BinaryOpcode(op2)));
+                                    LoadReg(c, ctx.R, ax);
+                                    LoadReg(c, ctx.R, ay);
+                                    c.Add(Instruction.Create(BinaryOpcode(op1)));
+                                }
+                                c.Add(Instruction.Create(BinaryOpcode(op3)));
+                            }
+                            else
+                            {
+                                if (inv)
+                                {
+                                    LoadReg32(c, ctx.R, ax);
+                                    LoadReg32(c, ctx.R, ay);
+                                    c.Add(Instruction.Create(BinaryOpcode(op1)));
+                                    LoadReg32(c, ctx.R, az);
+                                    LoadReg32(c, ctx.R, w4);
+                                    c.Add(Instruction.Create(BinaryOpcode(op2)));
+                                }
+                                else
+                                {
+                                    LoadReg32(c, ctx.R, az);
+                                    LoadReg32(c, ctx.R, w4);
+                                    c.Add(Instruction.Create(BinaryOpcode(op2)));
+                                    LoadReg32(c, ctx.R, ax);
+                                    LoadReg32(c, ctx.R, ay);
+                                    c.Add(Instruction.Create(BinaryOpcode(op1)));
+                                }
+                                c.Add(Instruction.Create(BinaryOpcode(op3)));
+                                c.Add(Instruction.Create(OpCodes.Conv_I8));
+                            }
+                        }
+                        else if (is64)
                         {
                             // t = op1(x, y); t2 = inv ? op2(z, t) : op2(t, z); res = b21 ? op3(w, t2) : op3(t2, w)
                             if (b21) LoadReg(c, ctx.R, aw);

@@ -85,6 +85,43 @@ namespace NETReactorSlayer.Core.Stages
                 {
                     var program = programs[id];
                     var decoded = RegVmDecoder.Decode(program, null);
+                    if (program.PlainInsns != null)
+                    {
+                        var identity = 0;
+                        var permuted = 0;
+                        for (var i = 0; i < program.Insns.Length; i++)
+                        {
+                            var pi = program.PlainInsns[i];
+                            var ins = program.Insns[i];
+                            if (pi.A == ins.A && pi.B == ins.B && pi.C == ins.C && pi.D == ins.D)
+                                identity++;
+                            if (pi.A == ins.C && pi.B == ins.A && pi.C == ins.B && pi.D == ins.D)
+                                permuted++;
+                        }
+
+                        if (permuted > identity)
+                        {
+                            for (var i = 0; i < program.Insns.Length; i++)
+                            {
+                                var pi = program.PlainInsns[i];
+                                var ins = program.Insns[i];
+                                ins.Op = ins.Handler = pi.Op;
+                                // newer builds read the four operand fields in a different order:
+                                // semantic A = field int_2, B = int_3, C = int_0, D = int_1.
+                                var da = ins.A;
+                                var db = ins.B;
+                                var dc = ins.C;
+                                ins.A = dc;
+                                ins.B = da;
+                                ins.C = db;
+                            }
+                        }
+                        else
+                        {
+                            // older build: keep the original handler-number maps and decoded operands
+                            program.PlainInsns = null;
+                        }
+                    }
                     var roles = RegVmRoleMap.Pick(program);
                     if (roles == null)
                         throw new InvalidOperationException("no known handler map covers this VM runtime copy.");

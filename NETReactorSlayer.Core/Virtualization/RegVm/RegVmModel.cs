@@ -78,7 +78,20 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
         Throw,            // throw (Exception)obj[B]
         ExNew,            // struct19[A] = new Struct19(2, B, imm)   (VM exception frame)
         ExCall17,         // VM exception value store
-        ExCall20          // VM exception match / handler entry
+        ExCall20,         // VM exception match / handler entry
+        F64Add,           // r[A] = double bits add
+        F64Sub,           // r[A] = double bits sub
+        F64Mul,           // r[A] = double bits mul
+        F64Div,           // r[A] = double bits div
+        Rem64,            // r[A] = (long)((ulong)r[B] % (ulong)r[C])
+        ReturnObj,        // return obj[B]
+        Convert,          // typed conversion dispatcher
+        CallbackClass41Long, // obj[A] = Class41[imm](r[B])
+        Callback3D,       // r[A] = r[D]; cb(obj[B], r[D])
+        DescCopy,         // struct21[A] = struct21[B]
+        DescMatch,        // struct21 descriptor match / handler
+        ExEntry,          // VM exception handler entry
+        ArrayGetObj       // obj[A] = ((Array)obj[B]).GetValue((int)r[C])
     }
 
     internal static class RegVmRoleMap
@@ -113,6 +126,40 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
 
         public static readonly RegVmRole[][] All = { ProfileD, ProfileE };
 
+        /// <summary>
+        ///     Role map keyed by the semantic <c>Enum1</c> opcode value from the plaintext instruction stream.
+        ///     Unlike the per-build handler numbers this mapping is stable across protected builds.
+        /// </summary>
+        public static readonly RegVmRole[] Semantic = BuildSemantic();
+
+        private static RegVmRole[] BuildSemantic()
+        {
+            var map = new RegVmRole[256];
+            for (var handler = 0; handler < 256; handler++)
+            {
+                var role = ProfileD[handler];
+                if (role != RegVmRole.None)
+                    map[(handler - 10) & 0xFF] = role;
+            }
+
+            map[3] = RegVmRole.DescCopy;
+            map[4] = RegVmRole.LdImm64;
+            map[13] = RegVmRole.Convert;
+            map[16] = RegVmRole.DescMatch;
+            map[77] = RegVmRole.Rem64;
+            map[81] = RegVmRole.F64Add;
+            map[84] = RegVmRole.F64Sub;
+            map[89] = RegVmRole.F64Div;
+            map[91] = RegVmRole.F64Mul;
+            map[179] = RegVmRole.ExEntry;
+            map[205] = RegVmRole.ArrayGetObj;
+            map[213] = RegVmRole.RetVoid;
+            map[218] = RegVmRole.Callback3D;
+            map[236] = RegVmRole.ReturnObj;
+            map[242] = RegVmRole.CallbackClass41Long;
+            return map;
+        }
+
         private static RegVmRole[] Build((int handler, RegVmRole role)[] entries)
         {
             var map = new RegVmRole[256];
@@ -123,6 +170,20 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
 
         public static RegVmRole[] Pick(RegVmProgram program)
         {
+            if (program.PlainInsns != null)
+            {
+                var ok = true;
+                foreach (var insn in program.Insns)
+                    if (Semantic[insn.Handler] == RegVmRole.None)
+                    {
+                        ok = false;
+                        break;
+                    }
+
+                if (ok)
+                    return Semantic;
+            }
+
             foreach (var map in All)
             {
                 var ok = true;
@@ -141,10 +202,18 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
         }
     }
 
+    internal sealed class RegVmPlainInsn
+    {
+        public int Op;
+        public int A, B, C, D;
+        public long Imm;
+    }
+
     internal sealed class RegVmProgram
     {
         public int Id;
         public RegVmInsn[] Insns;
+        public RegVmPlainInsn[] PlainInsns;
         public int RegCount;
         public int LongArgCount;
         public int ObjCount;

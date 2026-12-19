@@ -5,6 +5,10 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using dnlib.DotNet;
+using dnlib.DotNet.Emit;
+using System.IO;
+using de4dot.blocks;
+using NETReactorSlayer.Core.Helper;
 
 namespace NETReactorSlayer.Core.Virtualization.RegVm
 {
@@ -24,16 +28,18 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             if (assembly == null)
                 return result;
 
+            var loadAssembly = TryLoadPatchedAssembly(module, assembly) ?? assembly;
+
             try
             {
-                RuntimeHelpers.RunModuleConstructor(assembly.ManifestModule.ModuleHandle);
+                RuntimeHelpers.RunModuleConstructor(loadAssembly.ManifestModule.ModuleHandle);
             }
             catch
             {
                 // a failing initializer does not prevent the VM types from being initialized below
             }
 
-            foreach (var type in assembly.GetTypes())
+            foreach (var type in loadAssembly.GetTypes())
                 try
                 {
                     RuntimeHelpers.RunClassConstructor(type.TypeHandle);
@@ -44,7 +50,7 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                 }
 
             var runtimeTypes = new Dictionary<string, Type>();
-            foreach (var type in assembly.GetTypes())
+            foreach (var type in loadAssembly.GetTypes())
                 runtimeTypes[type.FullName] = type;
 
             foreach (var td in module.GetTypes())
@@ -110,6 +116,103 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             return result;
         }
 
+        private static Assembly TryLoadPatchedAssembly(ModuleDef module, Assembly assembly)
+        {
+            try
+            {
+                var path = assembly.Location;
+                if (string.IsNullOrEmpty(path) || !File.Exists(path))
+                    return null;
+                var fresh = ModuleDefMD.Load(path, module.Context);
+                var wipe = FindWipeMethod(fresh);
+                if (wipe == null)
+                    return null;
+                var bytes = File.ReadAllBytes(path);
+                var pe = new MyPeImage(bytes);
+                PatchToRet(pe, bytes, wipe);
+                foreach (var m in fresh.GetTypes().SelectMany(t => t.Methods).ToList())
+                {
+                    if (!m.HasBody || !m.Body.HasInstructions || m.RVA == 0)
+                        continue;
+                    if (m.IsStatic && DotNetUtils.GetCodeStrings(m).Any(x => x.Contains("is tampered")))
+                    {
+                        PatchToRet(pe, bytes, m);
+                        continue;
+                    }
+                    if (m.Body.Instructions.Any(i => i.OpCode.Code is Code.Call or Code.Callvirt &&
+                            i.Operand is IMethod im && im.Name.String is "VerifyHash" or "VerifyData" or "VerifySignature"))
+                        PatchToTrue(pe, bytes, m);
+                }
+
+                return Assembly.Load(bytes);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static uint MethodCodeOffset(MyPeImage pe, byte[] bytes, MethodDef m)
+        {
+            var off = pe.RvaToOffset((uint)m.RVA);
+            var b = bytes[off];
+            if ((b & 3) == 2)
+                return off + 1;
+            var headerSize = (uint)((BitConverter.ToUInt16(bytes, (int)off) >> 12) * 4);
+            return off + headerSize;
+        }
+
+        private static void PatchToRet(MyPeImage pe, byte[] bytes, MethodDef m)
+        {
+            bytes[MethodCodeOffset(pe, bytes, m)] = 0x2A;
+        }
+
+        private static void PatchToTrue(MyPeImage pe, byte[] bytes, MethodDef m)
+        {
+            var o = MethodCodeOffset(pe, bytes, m);
+            bytes[o] = 0x17; // ldc.i4.1
+            if (m.MethodSig != null && m.MethodSig.RetType.ElementType == ElementType.I8)
+            {
+                bytes[o + 1] = 0x69; // conv.i8
+                bytes[o + 2] = 0x2A; // ret
+            }
+            else
+            {
+                bytes[o + 1] = 0x2A;
+            }
+        }
+
+        private static MethodDef FindWipeMethod(ModuleDef module)
+        {
+            foreach (var type in module.GetTypes())
+            foreach (var m in type.Methods)
+            {
+                if (!m.HasBody || m.IsStatic || m.MethodSig == null ||
+                    m.MethodSig.Params.Count != 0 || m.MethodSig.RetType.ElementType != ElementType.Void)
+                    continue;
+                var hasPlainArray = false;
+                var hasExchange = false;
+                foreach (var ins in m.Body.Instructions)
+                {
+                    if (ins.OpCode.Name == "newarr" && ins.Operand is ITypeDefOrRef tdr)
+                    {
+                        var etd = tdr as TypeDef ?? tdr.ResolveTypeDef();
+                        if (etd != null && etd.IsValueType && IsPlainStruct(etd))
+                            hasPlainArray = true;
+                    }
+                    else if (ins.OpCode.Name == "call" && ins.Operand is IMethod im &&
+                             im.Name == "Exchange" && im.DeclaringType != null &&
+                             im.DeclaringType.Name == "Interlocked")
+                        hasExchange = true;
+                }
+
+                if (hasPlainArray && hasExchange)
+                    return m;
+            }
+
+            return null;
+        }
+
         private static RegVmProgram Extract(ModuleDef module, int id, object context)
         {
             var runtimeType = context.GetType();
@@ -125,13 +228,14 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                 return null;
 
             FieldDef struct14Field = null, uintField = null, ulongField = null, int8Field = null, boolField = null;
+            FieldDef plainField = null;
             FieldDef class16Field = null, class17Field = null, class27Field = null, class41Field = null;
             FieldDef obj0Field = null, jaggedField = null;
             var intFields = new List<FieldDef>();
             var intArrays = new List<FieldDef>();
             var enumArrays = new List<FieldDef>();
             var objArrays = new List<FieldDef>();
-            TypeDef struct14Type = null, class16Type = null, class17Type = null, class27Type = null, class41Type = null;
+            TypeDef struct14Type = null, plainType = null, class16Type = null, class17Type = null, class27Type = null, class41Type = null;
             var sawUlong = false;
 
             foreach (var fd in td.Fields)
@@ -175,6 +279,11 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                         {
                             struct14Field = fd;
                             struct14Type = etd;
+                        }
+                        else if (plainField == null && IsPlainStruct(etd))
+                        {
+                            plainField = fd;
+                            plainType = etd;
                         }
 
                         continue;
@@ -274,6 +383,35 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
                 };
             }
 
+            if (plainField != null && plainType != null)
+            {
+                var plainArr = F(plainField).GetValue(context) as Array;
+                if (plainArr != null && plainArr.Length == s14.Length)
+                {
+                    var pe = plainArr.GetType().GetElementType();
+                    var pfields = plainType.Fields.Where(x => !x.IsStatic)
+                        .Select(x => pe.GetField(x.Name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                        .ToArray();
+                    if (pfields.All(x => x != null) && pfields.Length >= 6)
+                    {
+                        program.PlainInsns = new RegVmPlainInsn[plainArr.Length];
+                        for (var i = 0; i < plainArr.Length; i++)
+                        {
+                            var e = plainArr.GetValue(i);
+                            program.PlainInsns[i] = new RegVmPlainInsn
+                            {
+                                Op = Convert.ToInt32(pfields[0].GetValue(e)),
+                                A = (int)pfields[1].GetValue(e),
+                                B = (int)pfields[2].GetValue(e),
+                                C = (int)pfields[3].GetValue(e),
+                                D = (int)pfields[4].GetValue(e),
+                                Imm = (long)pfields[5].GetValue(e)
+                            };
+                        }
+                    }
+                }
+            }
+
             if (class16Field != null && class16Type != null)
                 program.CallSites = ReadCallSites(module, context, F(class16Field), class16Type);
             if (class17Field != null && class17Type != null)
@@ -301,6 +439,7 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             for (var i = 0; i < arr.Length; i++)
             {
                 var e = arr.GetValue(i);
+                if (e == null) { result[i] = null; continue; }
                 RegVmCallback cb = null;
                 for (var slot = 0; slot < fields.Length; slot++)
                 {
@@ -335,6 +474,7 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             for (var i = 0; i < arr.Length; i++)
             {
                 var e = arr.GetValue(i);
+                if (e == null) { sites[i] = new RegVmCallSite { Args = new int[0] }; continue; }
                 sites[i] = new RegVmCallSite
                 {
                     Target = (int)fields[0].GetValue(e),
@@ -363,6 +503,7 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             for (var i = 0; i < arr.Length; i++)
             {
                 var e = arr.GetValue(i);
+                if (e == null) { targets[i] = new RegVmTarget(); continue; }
                 var del = fields[0].GetValue(e) as Delegate;
                 targets[i] = new RegVmTarget
                 {
@@ -407,6 +548,20 @@ namespace NETReactorSlayer.Core.Virtualization.RegVm
             }
 
             return null;
+        }
+
+        private static bool IsPlainStruct(TypeDef td)
+        {
+            var f = td.Fields.Where(x => !x.IsStatic).ToArray();
+            if (f.Length != 6)
+                return false;
+            var t0 = f[0].FieldType as TypeDefOrRefSig;
+            var etd = t0?.TypeDef ?? t0?.TypeRef?.ResolveTypeDef();
+            if (etd == null || !etd.IsEnum)
+                return false;
+            return f[1].FieldType.ElementType == ElementType.I4 && f[2].FieldType.ElementType == ElementType.I4 &&
+                   f[3].FieldType.ElementType == ElementType.I4 && f[4].FieldType.ElementType == ElementType.I4 &&
+                   f[5].FieldType.ElementType == ElementType.I8;
         }
 
         private static bool IsStruct14(TypeDef td)
